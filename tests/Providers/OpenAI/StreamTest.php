@@ -11,6 +11,7 @@ use Prism\Prism\Enums\Provider;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
+use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ProviderToolEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
@@ -790,6 +791,92 @@ it('emits TextStart and TextComplete events for each output item', function (): 
     expect($textCompleteIndices[0])->toBeLessThan($textStartIndices[1]);
     expect($textStartIndices[1])->toBeLessThan($textCompleteIndices[1]);
 });
+
+it('emits each streamed citation once and retains the cited text blocks', function (bool $withPartAndItemEvents): void {
+    $webPart = [
+        'type' => 'output_text',
+        'text' => 'Read the report.',
+        'annotations' => [[
+            'type' => 'url_citation',
+            'url' => 'https://example.test/report',
+            'title' => 'Report',
+            'start_index' => 9,
+            'end_index' => 15,
+        ]],
+    ];
+    $filePart = [
+        'type' => 'output_text',
+        'text' => 'Download the chart.',
+        'annotations' => [
+            ['type' => 'future_annotation'],
+            [
+                'type' => 'container_file_citation',
+                'container_id' => 'cntr_chart',
+                'file_id' => 'cfile_chart',
+                'filename' => 'chart.png',
+                'start_index' => 13,
+                'end_index' => 18,
+            ],
+        ],
+    ];
+    $message = [
+        'type' => 'message',
+        'id' => 'msg_report',
+        'role' => 'assistant',
+        'status' => 'completed',
+        'content' => [$webPart, $filePart],
+    ];
+    $followUpPart = [...$webPart, 'text' => 'Read the report again.'];
+    $followUp = [...$message, 'id' => 'msg_follow_up', 'content' => [$followUpPart]];
+    $events = collect([
+        ['type' => 'response.created', 'response' => ['model' => 'gpt-4o']],
+        ['type' => 'response.output_text.delta', 'output_index' => 0, 'content_index' => 0, 'delta' => $webPart['text']],
+        [
+            'type' => 'response.output_text.annotation.added',
+            'output_index' => 0,
+            'content_index' => 0,
+            'annotation_index' => 0,
+            'annotation' => $webPart['annotations'][0],
+        ],
+        ['type' => 'response.output_text.done', 'output_index' => 0, 'content_index' => 0, 'text' => $webPart['text']],
+        ['type' => 'response.content_part.done', 'output_index' => 0, 'content_index' => 0, 'part' => $webPart],
+        ['type' => 'response.output_text.delta', 'output_index' => 0, 'content_index' => 1, 'delta' => $filePart['text']],
+        ['type' => 'response.output_text.done', 'output_index' => 0, 'content_index' => 1, 'text' => $filePart['text']],
+        ['type' => 'response.output_item.done', 'output_index' => 0, 'item' => $message],
+        ['type' => 'response.output_text.delta', 'output_index' => 1, 'content_index' => 0, 'delta' => $followUpPart['text']],
+        ['type' => 'response.output_text.done', 'output_index' => 1, 'content_index' => 0, 'text' => $followUpPart['text']],
+        ['type' => 'response.completed', 'response' => ['id' => 'resp_report', 'status' => 'completed', 'output' => [$message, $followUp]]],
+    ])->reject(fn (array $event): bool => ! $withPartAndItemEvents && in_array($event['type'], [
+        'response.content_part.done',
+        'response.output_item.done',
+    ], true))->map(fn (array $event): string => 'data: '.json_encode($event, JSON_THROW_ON_ERROR)."\n\n")->implode('');
+
+    Http::fake(['*/v1/responses' => Http::response($events, 200, ['Content-Type' => 'text/event-stream'])])
+        ->preventStrayRequests();
+
+    $stream = collect(iterator_to_array(Prism::text()
+        ->using('openai', 'gpt-4o')
+        ->withPrompt('Share the report and chart.')
+        ->asStream(), false));
+
+    $citations = $stream->whereInstanceOf(CitationEvent::class)->values();
+    expect($citations)->toHaveCount(3);
+    expect($citations->pluck('blockIndex')->all())->toBe([0, 1, 0]);
+    expect($citations->pluck('metadata.output_index')->all())->toBe([0, 0, 1]);
+    expect($citations[0]->citation->source)->toBe('https://example.test/report');
+    expect($citations[1]->citation->additionalContent['fileId'])->toBe('cfile_chart');
+    expect($citations[0]->messageId)->toBe($stream->whereInstanceOf(TextDeltaEvent::class)->first()->messageId);
+    if ($withPartAndItemEvents) {
+        expect($stream->search($citations[0]))->toBeLessThan($stream->search(
+            fn (StreamEvent $event): bool => $event instanceof TextDeltaEvent && $event->delta === $filePart['text']
+        ));
+    }
+
+    $end = $stream->whereInstanceOf(StreamEndEvent::class)->sole();
+    expect($end->finishReason)->toBe(FinishReason::Stop);
+    expect(array_column($end->citations, 'outputText'))->toBe([$webPart['text'], $filePart['text'], $followUpPart['text']]);
+    expect($stream->whereInstanceOf(StepFinishEvent::class)->sole()->additionalContent['citations'])->toBe($end->citations);
+})->with(['part and item events' => [true], 'terminal snapshot' => [false]]);
 
 it('ends with a step finish and Stop when the stream closes before a terminal event', function (): void {
     $truncated = collect(explode("\n\n", (string) file_get_contents(__DIR__.'/../../Fixtures/openai/stream-with-tools-responses-1.json')))

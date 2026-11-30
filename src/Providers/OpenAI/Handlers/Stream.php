@@ -17,11 +17,13 @@ use Prism\Prism\Providers\OpenAI\Concerns\BuildsTools;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
+use Prism\Prism\Providers\OpenAI\Maps\CitationsMapper;
 use Prism\Prism\Providers\OpenAI\Maps\MessageMap;
 use Prism\Prism\Providers\OpenAI\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Providers\OpenAI\ValueObjects\OpenAIStreamState;
 use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\ProviderToolEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
@@ -38,6 +40,7 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Text\Request;
+use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolCall;
@@ -124,6 +127,7 @@ class Stream
             }
 
             $this->captureOutputItem($data);
+            yield from $this->emitCitations($data);
 
             if ($this->isRefusalEvent($data)) {
                 $this->captureRefusal($data);
@@ -323,12 +327,14 @@ class Stream
     protected function emitStreamEndEvent(): StreamEndEvent
     {
         $terminalResponse = $this->state->terminalResponse();
+        $citations = $this->state->citations();
 
         return new StreamEndEvent(
             id: EventID::generate(),
             timestamp: time(),
             finishReason: $this->state->finishReason() ?? FinishReason::Stop,
             usage: $this->state->usage() ?? new Usage(0, 0),
+            citations: $citations === [] ? null : $citations,
             additionalContent: Arr::whereNotNull([
                 'response_id' => $this->state->metadata()['response_id'] ?? null,
                 'reasoningSummaries' => $this->state->thinkingSummaries() === [] ? null : $this->state->thinkingSummaries(),
@@ -345,10 +351,82 @@ class Stream
      */
     protected function stepAdditionalContent(): array
     {
+        $citations = $this->state->citations();
+
         return [
             ...OutputItems::replayContent($this->state->outputItems(), $this->state->finishReason() ?? FinishReason::Stop),
-            ...Arr::whereNotNull(['refusal' => $this->state->refusal()]),
+            ...Arr::whereNotNull([
+                'refusal' => $this->state->refusal(),
+                'citations' => $citations === [] ? null : $citations,
+            ]),
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $event
+     * @return Generator<CitationEvent>
+     */
+    protected function emitCitations(array $event): Generator
+    {
+        $outputIndex = (int) ($event['output_index'] ?? 0);
+        $items = match ($event['type']) {
+            'response.content_part.done' => [$outputIndex => [
+                'type' => 'message',
+                'content' => [(int) ($event['content_index'] ?? 0) => $event['part'] ?? []],
+            ]],
+            'response.output_item.done' => [$outputIndex => $event['item'] ?? []],
+            'response.completed', 'response.incomplete', 'response.failed' => data_get($event, 'response.output', []),
+            default => [],
+        };
+
+        if (! is_array($items)) {
+            return;
+        }
+
+        foreach ($items as $itemIndex => $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            if (($item['type'] ?? null) !== 'message') {
+                continue;
+            }
+
+            foreach ((array) ($item['content'] ?? []) as $partIndex => $part) {
+                if (! is_array($part)) {
+                    continue;
+                }
+
+                if (($part['annotations'] ?? []) === []) {
+                    continue;
+                }
+
+                $citedPart = CitationsMapper::mapFromOpenAI($part);
+
+                if (! $citedPart instanceof MessagePartWithCitations) {
+                    continue;
+                }
+
+                if ($citedPart->citations === []) {
+                    continue;
+                }
+
+                if (! $this->state->addCitedPart((int) $itemIndex, (int) $partIndex, $citedPart)) {
+                    continue;
+                }
+
+                foreach ($citedPart->citations as $citation) {
+                    yield new CitationEvent(
+                        id: EventID::generate(),
+                        timestamp: time(),
+                        citation: $citation,
+                        messageId: $this->state->messageId(),
+                        blockIndex: (int) $partIndex,
+                        metadata: ['output_index' => (int) $itemIndex],
+                    );
+                }
+            }
+        }
     }
 
     /**

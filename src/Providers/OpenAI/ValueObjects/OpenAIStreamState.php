@@ -6,12 +6,16 @@ namespace Prism\Prism\Providers\OpenAI\ValueObjects;
 
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Usage;
 
 class OpenAIStreamState extends StreamState
 {
     /** @var array<int, array<string, mixed>> */
     protected array $outputItems = [];
+
+    /** @var array<int, array<int, true>> */
+    protected array $citedParts = [];
 
     /** @var array<string, string> */
     protected array $refusalParts = [];
@@ -43,6 +47,18 @@ class OpenAIStreamState extends StreamState
         ksort($items);
 
         return array_values($items);
+    }
+
+    public function addCitedPart(int $outputIndex, int $partIndex, MessagePartWithCitations $part): bool
+    {
+        if (isset($this->citedParts[$outputIndex][$partIndex])) {
+            return false;
+        }
+
+        $this->citedParts[$outputIndex][$partIndex] = true;
+        $this->addCitation($part);
+
+        return true;
     }
 
     public function appendRefusal(string $partKey, string $delta): self
@@ -122,6 +138,7 @@ class OpenAIStreamState extends StreamState
 
         $this->finishReason = null;
         $this->outputItems = [];
+        $this->citedParts = [];
         $this->refusalParts = [];
         $this->terminalResponse = [];
         $this->stepUsage = null;
