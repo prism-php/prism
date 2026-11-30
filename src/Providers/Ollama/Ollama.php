@@ -79,7 +79,7 @@ class Ollama extends Provider
     public function handleRequestException(string $model, RequestException $e): never
     {
         match ($e->response->getStatusCode()) {
-            429 => throw PrismRateLimitedException::make([]),
+            429 => throw PrismRateLimitedException::make([], previous: $e),
             default => $this->handleResponseErrors($e),
         };
     }

@@ -454,7 +454,8 @@ class Stream
             if ($e->response->getStatusCode() === 429) {
                 throw new PrismRateLimitedException(
                     $this->processRateLimits($e->response),
-                    (int) $e->response->header('retry-after')
+                    (int) $e->response->header('retry-after'),
+                    $e
                 );
             }
 

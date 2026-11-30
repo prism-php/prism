@@ -50,6 +50,30 @@ catch (PrismRateLimitedException $e) {
 }
 ```
 
+### Reading the provider's error response
+
+When the rate limit comes from an HTTP 429 response, `getPrevious()` returns the original `Illuminate\Http\Client\RequestException`, so you can read the provider's response body and headers.
+
+This matters for OpenAI, which also answers with a 429 when your account has run out of credit. The body tells the two apart: its `error.code` is `insufficient_quota` instead of `rate_limit_exceeded`. Waiting and retrying will not fix an exhausted quota.
+
+```php
+use Illuminate\Http\Client\RequestException;
+use Prism\Prism\Exceptions\PrismRateLimitedException;
+
+try {
+    // Your request
+}
+catch (PrismRateLimitedException $e) {
+    $previous = $e->getPrevious();
+
+    if ($previous instanceof RequestException && $previous->response->json('error.code') === 'insufficient_quota') {
+        // Out of credit: alert someone instead of retrying
+    }
+}
+```
+
+`getPrevious()` returns `null` when the rate limit arrives as an error event inside a stream rather than as an HTTP response.
+
 ### Figuring out which rate limit you have hit
 
 In a simple world, they'd only be one rate limit. 

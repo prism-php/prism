@@ -93,7 +93,8 @@ class Anthropic extends Provider
                 rateLimits: $this->processRateLimits($e->response),
                 retryAfter: $e->response->hasHeader('retry-after')
                     ? (int) $e->response->getHeader('retry-after')[0]
-                    : null
+                    : null,
+                previous: $e,
             ),
             529 => throw PrismProviderOverloadedException::make(ProviderName::Anthropic),
             413 => throw PrismRequestTooLargeException::make(ProviderName::Anthropic),
