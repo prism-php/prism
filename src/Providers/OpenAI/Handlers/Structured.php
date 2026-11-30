@@ -159,7 +159,7 @@ class Structured
             systemPrompts: $request->systemPrompts(),
             additionalContent: [
                 ...Arr::whereNotNull([
-                    'citations' => $this->extractCitations($data),
+                    'citations' => $this->extractCitations($data, finalMessageOnly: $isStructuredStep),
                 ]),
                 ...OutputItems::replayContent($output, $finishReason),
             ],
