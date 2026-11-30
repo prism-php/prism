@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Providers\OpenAI;
 
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
@@ -51,3 +52,30 @@ test('stream throws a PrismRateLimitedException', function (): void {
         // Rector, leave me alone!
     }
 })->throws(PrismRateLimitedException::class);
+
+test('a 429 keeps the response body on the previous exception', function (): void {
+    Http::fake([
+        '*' => Http::response(
+            body: [
+                'error' => [
+                    'code' => 'insufficient_quota',
+                    'message' => 'You exceeded your current quota, please check your plan and billing details.',
+                    'type' => 'insufficient_quota',
+                ],
+            ],
+            status: 429,
+        ),
+    ])->preventStrayRequests();
+
+    try {
+        Prism::text()
+            ->using(Provider::OpenAI, 'fake-model')
+            ->withPrompt('Hello world!')
+            ->asText();
+
+        $this->fail('PrismRateLimitedException was not thrown');
+    } catch (PrismRateLimitedException $e) {
+        expect($e->getPrevious())->toBeInstanceOf(RequestException::class)
+            ->and($e->getPrevious()->response->json('error.code'))->toBe('insufficient_quota');
+    }
+});

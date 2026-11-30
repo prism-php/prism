@@ -117,7 +117,8 @@ class Gemini extends Provider
         match ($e->response->getStatusCode()) {
             429 => throw PrismRateLimitedException::make(
                 rateLimits: $this->processRateLimits($responseData),
-                retryAfter: $this->extractRetryAfterSeconds($responseData)
+                retryAfter: $this->extractRetryAfterSeconds($responseData),
+                previous: $e,
             ),
             503 => throw PrismProviderOverloadedException::make(class_basename($this)),
             default => $this->handleResponseErrors($e),

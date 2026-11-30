@@ -126,7 +126,8 @@ class Mistral extends Provider
     {
         match ($e->response->getStatusCode()) {
             429 => throw PrismRateLimitedException::make(
-                rateLimits: $this->processRateLimits($e->response)
+                rateLimits: $this->processRateLimits($e->response),
+                previous: $e,
             ),
             503, 529 => throw PrismProviderOverloadedException::make(ProviderName::Mistral),
             413 => throw PrismRequestTooLargeException::make(ProviderName::Mistral),

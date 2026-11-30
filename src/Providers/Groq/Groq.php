@@ -75,7 +75,8 @@ class Groq extends Provider
         match ($e->response->getStatusCode()) {
             429 => throw PrismRateLimitedException::make(
                 rateLimits: $this->processRateLimits($e->response),
-                retryAfter: (int) $e->response->header('retry-after')
+                retryAfter: (int) $e->response->header('retry-after'),
+                previous: $e,
             ),
             529 => throw PrismProviderOverloadedException::make(ProviderName::Groq),
             413 => throw PrismRequestTooLargeException::make(ProviderName::Groq),
