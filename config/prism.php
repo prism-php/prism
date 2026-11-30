@@ -7,6 +7,9 @@ return [
         'enabled' => env('PRISM_SERVER_ENABLED', false),
     ],
     'request_timeout' => env('PRISM_REQUEST_TIMEOUT', 30), // The timeout for requests in seconds.
+    // The total time a streamed response may take, in seconds, from sending the
+    // request to the end of the stream. 0 turns it off.
+    'stream_deadline' => env('PRISM_STREAM_DEADLINE', 300),
     'telemetry' => [
         // Master switch. When false, telemetry is a complete no-op: no contexts
         // are minted and no events are dispatched.

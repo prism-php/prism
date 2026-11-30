@@ -13,6 +13,7 @@ use Prism\Prism\Providers\Perplexity\Handlers\Structured;
 use Prism\Prism\Providers\Perplexity\Handlers\Text;
 use Prism\Prism\Providers\Perplexity\Maps\PresetMap;
 use Prism\Prism\Providers\Provider;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Text\Request as TextRequest;
@@ -77,6 +78,16 @@ class Perplexity extends Provider
             throw new PrismException('Perplexity deep_research_timeout must be a positive integer in seconds.');
         }
         $defaults = $deep ? ['timeout' => $timeout] : [];
+
+        // A deep-research stream may take as long as its timeout allows, so
+        // its stream deadline is at least that (the caller's timeout when they
+        // set one), unless the caller set a deadline or the config turns it off.
+        $configured = $deep ? StreamDeadline::secondsFrom([]) : null;
+        if ($configured !== null) {
+            $callerTimeout = $request->clientOptions()['timeout'] ?? null;
+            $callerTimeout = is_numeric($callerTimeout) && is_finite((float) $callerTimeout) && (float) $callerTimeout > 0 ? (float) $callerTimeout : 0.0;
+            $defaults[StreamDeadline::OPTION] = max($configured, (float) $timeout, $callerTimeout);
+        }
 
         return $this->client($request->clientOptions() + $defaults, $request->clientRetry());
     }

@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Providers\Replicate\Concerns\DownloadsOutputs;
 use Prism\Prism\Providers\Replicate\Concerns\HandlesPredictions;
 use Prism\Prism\Providers\Replicate\Maps\FinishReasonMap;
@@ -111,6 +112,16 @@ class Stream
     }
 
     /**
+     * The deadline without the transport failure that ended it: on the legacy
+     * host that failure's message can name the signed stream URL.
+     */
+    protected function withoutTransportFailure(PrismStreamDeadlineExceededException $exception): PrismStreamDeadlineExceededException
+    {
+        return (new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds))
+            ->withStreamFailureUsage($exception->streamFailureUsage());
+    }
+
+    /**
      * Process real-time SSE stream from Replicate.
      *
      * @return Generator<StreamEvent>
@@ -119,21 +130,27 @@ class Stream
     {
         $this->streamFailureTracker ??= new StreamFailureUsageTracker('replicate', 0);
 
-        // Only the legacy SSE endpoint requires API authentication. The modern
-        // endpoint is credential-free, like Replicate's current JS client.
+        // Only Replicate's two documented streaming hosts are read. The current
+        // host (streaming.api.replicate.com) is read with the API client, which
+        // sends the API token. The legacy host (stream.replicate.com) is read
+        // with the output client, which sends no credentials and no caller
+        // headers or options other than the stream deadline.
         if (! $this->isAllowedOutputUrl($streamUrl, ['stream.replicate.com', 'streaming.api.replicate.com'], allowSubdomains: false)) {
             throw (new PrismException('Replicate stream URL refused: expected a documented HTTPS streaming host.'))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
-        $client = strtolower((string) parse_url($streamUrl, PHP_URL_HOST)) === 'streaming.api.replicate.com'
-            ? $this->client
-            : $this->outputClient();
+        $legacy = strtolower((string) parse_url($streamUrl, PHP_URL_HOST)) !== 'streaming.api.replicate.com';
+        $client = $legacy ? $this->outputClient() : $this->client;
 
-        $response = yield from $this->readStreamValue(fn () => $client
-            ->withHeaders(['Accept' => 'text/event-stream'])
-            ->withOptions(['stream' => true])
-            ->withoutRedirecting()
-            ->get($streamUrl));
+        try {
+            $response = yield from $this->readStreamValue(fn () => $client
+                ->withHeaders(['Accept' => 'text/event-stream'])
+                ->withOptions(['stream' => true])
+                ->withoutRedirecting()
+                ->get($streamUrl));
+        } catch (PrismStreamDeadlineExceededException $exception) {
+            throw $legacy ? $this->withoutTransportFailure($exception) : $exception;
+        }
 
         $stream = $response->getBody();
 
@@ -224,6 +241,8 @@ class Stream
                     $currentEvent = null;
                 }
             }
+        } catch (PrismStreamDeadlineExceededException $exception) {
+            throw $legacy ? $this->withoutTransportFailure($exception) : $exception;
         } finally {
             $stream->close();
         }

@@ -147,7 +147,10 @@ Perplexity documents that deep research can take
 Prism chooses 600 seconds for `sonar-deep-research` and the `medium`, `high`,
 `xhigh` and `wide-research` tiers. This is a Prism default, not a provider SLA.
 `withClientOptions(['timeout' => 180])` overrides it per request. Connection
-timeouts retain the ordinary setting. No retry is added: a timed-out POST may
+timeouts retain the ordinary setting. A streamed deep-research request has a
+[stream deadline](/core-concepts/streaming-output#stream-deadline) of the largest of
+this timeout, a `timeout` set with `withClientOptions()` and `prism.stream_deadline`,
+unless the request sets `stream_deadline` or `prism.stream_deadline` is `0`. No retry is added: a timed-out POST may
 already have started a billable run. Background orchestration stays in the
 separate Perplexity satellite; this change keeps the core API synchronous.
 

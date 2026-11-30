@@ -266,6 +266,15 @@ $job = Prism::batch()
     ->create(items: $items);
 ```
 
+Anthropic batch results are downloaded as a stream, so the download has a [stream deadline](/core-concepts/streaming-output#stream-deadline) of 300 seconds by default. If the download takes longer, it ends with `PrismStreamDeadlineExceededException`. Raise the deadline for large result sets:
+
+```php
+$results = Prism::batch()
+    ->using(Provider::Anthropic)
+    ->withClientOptions(['stream_deadline' => 1800])
+    ->getResults($job->id);
+```
+
 ## Error Handling
 
 ```php

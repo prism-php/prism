@@ -32,6 +32,7 @@ use Prism\Prism\Streaming\Events\TextCompleteEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
@@ -94,6 +95,11 @@ class Stream
             $this->state->reset();
         }
 
+        // This path bypasses the HTTP client, so the total deadline is
+        // enforced here rather than by StreamDeadline::middleware(), and the
+        // per-read timeout is lowered to it as the middleware does.
+        $deadline = StreamDeadline::fromOptions($this->client->getOptions());
+
         $context = stream_context_create([
             'http' => [
                 'method' => 'POST',
@@ -104,14 +110,26 @@ class Stream
                 ]),
                 'content' => json_encode($this->buildRequestPayload($request, true), JSON_UNESCAPED_SLASHES),
                 'ignore_errors' => true,
-                'timeout' => 300,
+                'timeout' => $deadline instanceof StreamDeadline ? min(300.0, $deadline->seconds) : 300,
             ],
         ]);
 
         $url = $this->v1ChatCompletionsUrl();
-        $stream = yield from $this->readStreamValue(fn () => fopen($url, 'r', false, $context));
+        $stream = yield from $this->readStreamValue(function () use ($url, $context, $deadline) {
+            try {
+                return fopen($url, 'r', false, $context);
+            } catch (Throwable $failure) {
+                // An open that fails after the deadline failed because of it.
+                $deadline?->enforce();
+
+                throw $failure;
+            }
+        });
 
         if (! is_resource($stream)) {
+            // Past the deadline there is no fallback request either.
+            yield from $this->readStreamValue(fn () => $deadline?->enforce());
+
             yield new ErrorEvent(
                 id: EventID::generate(),
                 timestamp: time(),
@@ -144,7 +162,13 @@ class Stream
         }
 
         while (! feof($stream)) {
-            $line = yield from $this->readStreamValue(fn (): string|false => fgets($stream));
+            $line = yield from $this->readStreamValue(function () use ($stream, $deadline): string|false {
+                $deadline?->enforce(fn (): bool => fclose($stream));
+                $line = fgets($stream);
+                $deadline?->enforce(fn (): bool => fclose($stream));
+
+                return $line;
+            });
             if ($line === false) {
                 usleep(15_000);
 

@@ -7,6 +7,8 @@ namespace Prism\Prism\Providers\Replicate\Concerns;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Streaming\StreamDeadline;
 
 trait DownloadsOutputs
 {
@@ -64,6 +66,9 @@ trait DownloadsOutputs
             } finally {
                 $stream->close();
             }
+        } catch (PrismStreamDeadlineExceededException $exception) {
+            // Without the transport failure: it can name the signed URL.
+            throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
         } catch (PrismException $exception) {
             throw $exception;
         } catch (\Exception) {
@@ -72,9 +77,16 @@ trait DownloadsOutputs
         }
     }
 
+    /**
+     * Of the request's client options, only the stream deadline they resolve
+     * to reaches output hosts; credentials and headers stay with the API
+     * client.
+     */
     protected function outputClient(): PendingRequest
     {
-        return Http::timeout(30)->connectTimeout(10)->withoutRedirecting();
+        return Http::timeout(30)->connectTimeout(10)->withoutRedirecting()
+            ->withMiddleware(StreamDeadline::middleware())
+            ->withOptions([StreamDeadline::OPTION => StreamDeadline::secondsFrom($this->client->getOptions()) ?? 0]);
     }
 
     protected function isDownloadableUrl(string $url): bool

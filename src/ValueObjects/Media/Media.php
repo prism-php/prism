@@ -12,7 +12,9 @@ use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Prism\Prism\Concerns\CopiesWithProviderOptions;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Exceptions\PrismUrlRefused;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Support\PublicUrl;
 
@@ -460,6 +462,9 @@ class Media implements Arrayable
         $url = $this->url;
         $response = null;
 
+        // One stream deadline for the whole fetch, carried across the hops.
+        $startedAt = StreamDeadline::now();
+
         for ($hop = 0; $hop <= $maxRedirects; $hop++) {
             try {
                 PublicUrl::assert($url, $resolver);
@@ -476,8 +481,15 @@ class Media implements Arrayable
                 );
             }
 
-            /** @var Response $response */
-            $response = Http::withoutRedirecting()->withOptions(['stream' => true])->get($url);
+            try {
+                /** @var Response $response */
+                $response = Http::withoutRedirecting()->withMiddleware(StreamDeadline::middleware())
+                    ->withOptions(['stream' => true, StreamDeadline::STARTED_AT_OPTION => $startedAt])
+                    ->get($url);
+            } catch (PrismStreamDeadlineExceededException $exception) {
+                // Without the transport failure: it can name the URL, which may be signed.
+                throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
+            }
 
             if (! $response->redirect()) {
                 break;
@@ -488,6 +500,9 @@ class Media implements Arrayable
             if ($location === '') {
                 break;
             }
+
+            // This hop's body is not read; release its connection.
+            $response->toPsrResponse()->getBody()->close();
 
             // A relative Location keeps the host it came from, which was just
             // checked; an absolute one is checked on the next pass.
@@ -500,7 +515,12 @@ class Media implements Arrayable
             }
         }
 
-        $content = $response instanceof Response ? $this->boundedBody($response, $maxBytes) : '';
+        try {
+            $content = $response instanceof Response ? $this->boundedBody($response, $maxBytes) : '';
+        } catch (PrismStreamDeadlineExceededException $exception) {
+            // Without the transport failure: it can name the URL, which may be signed.
+            throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
+        }
 
         if ($content === '' || $content === '0') {
             throw new InvalidArgumentException($this->safeUrl().' returns no content.');
@@ -559,9 +579,11 @@ class Media implements Arrayable
     /**
      * The body, read in chunks and refused the moment it passes `$maxBytes`,
      * so an oversized answer is never held whole. A declared Content-Length
-     * over the cap is refused before reading anything.
+     * over the cap is refused before reading anything. The body stops at its
+     * stream deadline.
      *
      * @throws PrismUrlRefused
+     * @throws PrismStreamDeadlineExceededException
      */
     protected function boundedBody(Response $response, int $maxBytes): string
     {
