@@ -6,6 +6,8 @@ namespace Prism\Prism\Concerns;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\SameOriginRedirects;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 
@@ -17,6 +19,10 @@ trait InitializesClient
 
         return Http::withRequestMiddleware(fn (RequestInterface $request): RequestInterface => $request)
             ->withResponseMiddleware(fn (ResponseInterface $response): ResponseInterface => $response)
+            ->withMiddleware(SameOriginRedirects::middleware())
+            ->withMiddleware(StreamDeadline::middleware())
+            // Recorded so the stream deadline can tell a caller's timeout from this default.
+            ->withOptions([StreamDeadline::DEFAULT_TIMEOUT_OPTION => $timeout])
             ->timeout($timeout)
             ->connectTimeout($timeout)
             ->throw();
