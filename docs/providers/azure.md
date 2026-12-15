@@ -41,6 +41,9 @@ For text, structured and streaming requests, the integration forwards these requ
 |---|---|
 | `reasoning_effort` or `reasoning.effort` | `reasoning_effort`; the first form takes precedence |
 | `verbosity` or `text_verbosity` | `verbosity`; the first form takes precedence |
+| `store` | `store`, as given |
+
+When you set `store`, Prism sends it on every Chat Completions request it makes: text, structured and streaming requests (including the v1 stream and the non-streaming fallback), and the follow-up requests of a tool loop. When you don't set it, Prism leaves it out and Azure applies its own default, so if a completion must not be stored, set `'store' => false` explicitly.
 
 Use `withMaxTokens()` for the generation limit. Model names containing `gpt-5` use `max_completion_tokens`; other names use `max_tokens`.
 
