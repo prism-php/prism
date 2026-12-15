@@ -19,13 +19,22 @@ declare(strict_types=1);
 //   biglength - a 200 declaring a Content-Length of 1 GB, a few bytes of
 //              body, then silence;
 //   gzipbomb - a 200 with a small gzip body that inflates to 4 MiB;
+//   record   - writes the request it receives to request.txt in the folder
+//              and answers a 200 with an empty body;
+//   redirectto - writes the request to request.txt, then answers a 302 to
+//              the loopback port given as the third argument;
 //   status300, status305 - /stream answers that status with a Location of
 //              /final and an endless body, writing hop-closed.txt in the
 //              folder once the client closes it; /final trickles.
 // It gives up after 20 seconds, so it never outlives a test run.
 $folder = $argv[1] ?? '';
 $mode = $argv[2] ?? '';
-if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders', 'biglength', 'redirectprivate', 'redirectendless', 'gzipbomb', 'ok'], true)) {
+$targetPort = $argv[3] ?? '';
+if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders', 'biglength', 'redirectprivate', 'redirectendless', 'gzipbomb', 'record', 'redirectto', 'ok'], true)) {
+    exit(2);
+}
+// Only ever another loopback port.
+if ($mode === 'redirectto' && (preg_match('/^[1-9]\d{0,4}$/', $targetPort) !== 1 || (int) $targetPort > 65535)) {
     exit(2);
 }
 
@@ -64,7 +73,15 @@ while (microtime(true) < $giveUpAt) {
 
     $stream = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
 
-    if ($mode === 'ok') {
+    if ($mode === 'record' || $mode === 'redirectto') {
+        file_put_contents($folder.'/request.txt', $headers);
+    }
+
+    if ($mode === 'record') {
+        @fwrite($connection, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    } elseif ($mode === 'redirectto') {
+        @fwrite($connection, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{$targetPort}/openai/v1/chat/completions\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    } elseif ($mode === 'ok') {
         @fwrite($connection, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
     } elseif ($mode === 'redirectprivate') {
         // A redirect to a private address; a guarded fetch must not follow it.
