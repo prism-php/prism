@@ -438,10 +438,14 @@ $response = Prism::text()
     ->asText();
 ```
 
-`store` is sent on every request Prism makes, including streams and the follow-up requests of a tool loop. With `store: false` Prism still replays reasoning across turns using each reasoning item's `encrypted_content` (see [Conversation Replay and Reasoning Items](#conversation-replay-and-reasoning-items)).
+When you set `store`, Prism sends it on every request it makes, in both API formats (`responses` and `chat_completions`): text, structured and streaming requests, and the follow-up requests of a tool loop. The value is passed to OpenAI as you give it.
+
+When you don't set `store`, Prism leaves it out of the request and OpenAI decides. On Chat Completions, OpenAI then applies your project's logging setting, so if a completion must not be stored, set `'store' => false` explicitly.
+
+With `store: false` on the Responses format, Prism still replays reasoning across turns using each reasoning item's `encrypted_content` (see [Conversation Replay and Reasoning Items](#conversation-replay-and-reasoning-items)).
 
 > [!NOTE]
-> Earlier versions didn't send `store` on streaming requests.
+> Earlier versions didn't send `store` on streaming requests, and never sent it with `api_format` set to `chat_completions`.
 
 ## Streaming
 

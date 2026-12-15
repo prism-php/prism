@@ -178,7 +178,14 @@ class RequestPayloadMap
         return array_merge($providerTools, $tools);
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * The chat* payloads pass `store` through exactly as the Responses payloads
+     * do: sent as given when set, omitted when unset. Omitted means OpenAI
+     * applies the project's logging setting, so a caller who must not be
+     * stored has to say `store: false`.
+     *
+     * @return array<string, mixed>
+     */
     public static function chatText(TextRequest $request): array
     {
         return Arr::whereNotNull([
@@ -190,6 +197,7 @@ class RequestPayloadMap
             'tools' => ChatCompletionsToolMap::map($request->tools()),
             'tool_choice' => ChatCompletionsToolChoiceMap::map($request->toolChoice()),
             'verbosity' => $request->providerOptions('text_verbosity'),
+            'store' => $request->providerOptions('store'),
         ]);
     }
 
@@ -205,6 +213,7 @@ class RequestPayloadMap
             'top_p' => $request->topP(),
             'response_format' => ['type' => 'json_object'],
             'verbosity' => $request->providerOptions('text_verbosity'),
+            'store' => $request->providerOptions('store'),
         ]));
     }
 
@@ -221,6 +230,7 @@ class RequestPayloadMap
             'top_p' => $request->topP(),
             'tools' => ChatCompletionsToolMap::map($request->tools()),
             'tool_choice' => ChatCompletionsToolChoiceMap::map($request->toolChoice()),
+            'store' => $request->providerOptions('store'),
         ]));
     }
 }
