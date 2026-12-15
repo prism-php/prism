@@ -74,7 +74,7 @@ Azure structured requests use `response_format: json_object` with schema instruc
 Call `asStream()`, `asEventStreamResponse()` or `asDataStreamResponse()` on a text request. Approval-required tools emit a `ToolApprovalRequestEvent` and pause without executing; resume using the decisions described in [Human-in-the-Loop](/core-concepts/human-in-the-loop).
 
 ::: warning Testing v1 streams
-The Azure v1 streaming path uses a native PHP HTTP stream. It bypasses Laravel `Http::fake()` and `preventStrayRequests()`, as well as the configured Laravel HTTP retry and client options, except for the [stream deadline](/core-concepts/streaming-output#stream-deadline): it applies the `stream_deadline` client option or `prism.stream_deadline` like other streams, and its per-read timeout is the deadline, at most 300 seconds. Do not run this path with real credentials in tests expecting those fakes to prevent network requests.
+The Azure v1 streaming path uses a native PHP HTTP stream. It bypasses Laravel `Http::fake()` and `preventStrayRequests()`, as well as the configured Laravel HTTP retry and client options, except for the [stream deadline](/core-concepts/streaming-output#stream-deadline): it applies the `stream_deadline` client option or `prism.stream_deadline` like other streams. Its per-read timeout is an explicit `read_timeout`, else a `timeout` you set with `withClientOptions()` (unless it equals `prism.request_timeout`, which does not count as set), else 300 seconds, and never longer than the deadline. It does not follow redirects, so the `api-key` header is only ever sent to the configured endpoint. Do not run this path with real credentials in tests expecting those fakes to prevent network requests.
 :::
 
 ## Embeddings and images

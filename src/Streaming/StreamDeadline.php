@@ -6,7 +6,7 @@ namespace Prism\Prism\Streaming;
 
 use Closure;
 use LogicException;
-use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismInvalidStreamDeadlineException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -60,9 +60,11 @@ class StreamDeadline
     public const DEFAULT_TIMEOUT_OPTION = 'prism_default_timeout';
 
     /**
-     * The client option carrying when a request's deadline started, for a
-     * caller that follows redirects itself and sends each hop as its own
-     * request; a later value than now is ignored.
+     * The client option carrying when a request's deadline started, for code
+     * that sends the parts of one request (for example redirect hops it
+     * follows itself) as separate requests and wants one deadline across
+     * them; a later value than now is ignored. Prism's own media fetch bounds
+     * its hops through its sink and timeout instead.
      *
      * @internal
      */
@@ -73,6 +75,9 @@ class StreamDeadline
 
     /** The shortest deadline accepted, in seconds. */
     public const MINIMUM_SECONDS = 0.001;
+
+    /** The longest deadline accepted, in seconds (one day). */
+    public const MAXIMUM_SECONDS = 86400;
 
     /** Guzzle 8's idle read timeout when `read_timeout` is not set. */
     protected const DEFAULT_READ_TIMEOUT = 60.0;
@@ -151,6 +156,48 @@ class StreamDeadline
     }
 
     /**
+     * Laravel `retry()` arguments for a provider client's `withClientRetry()`
+     * settings, with a passed deadline and an invalid deadline value made
+     * final: neither is retried, whatever the caller's predicate says, since a
+     * retry would start a new deadline and an invalid value cannot succeed.
+     * Every other failure is retried as the caller's predicate (or Laravel's
+     * default) decides.
+     *
+     * @param  array<int, mixed>  $retry
+     * @return array<int, mixed>
+     */
+    public static function retryArguments(array $retry): array
+    {
+        $when = $retry[2] ?? null;
+
+        $retry[1] ??= 0;
+        $retry[2] = static function (mixed $exception, mixed ...$context) use ($when): bool {
+            if (self::isFinal($exception)) {
+                return false;
+            }
+
+            return ! is_callable($when) || (bool) $when($exception, ...$context);
+        };
+        $retry[3] ??= true;
+        ksort($retry);
+
+        return $retry;
+    }
+
+    /** Whether a failure, or any failure it wraps, is one a retry must not repeat. */
+    public static function isFinal(mixed $exception): bool
+    {
+        for ($failure = $exception; $failure instanceof Throwable; $failure = $failure->getPrevious()) {
+            if ($failure instanceof PrismStreamDeadlineExceededException
+                || $failure instanceof PrismInvalidStreamDeadlineException) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Start a deadline for a request with these client options, or null when
      * the deadline is turned off. $startedAt is when an earlier part of the
      * same request (a redirect hop) started it; a later value than now is
@@ -198,7 +245,7 @@ class StreamDeadline
 
         $callerTimeout = self::callerTimeout($options);
 
-        return $callerTimeout !== null && $callerTimeout > $seconds ? $callerTimeout : $seconds;
+        return $callerTimeout !== null && $callerTimeout > $seconds ? min($callerTimeout, (float) self::MAXIMUM_SECONDS) : $seconds;
     }
 
     public function elapsed(): float
@@ -280,6 +327,26 @@ class StreamDeadline
     }
 
     /**
+     * The `timeout` the caller set for this request, when it differs from the
+     * default the provider client recorded; null otherwise, and for a client
+     * that recorded no default.
+     *
+     * @internal
+     *
+     * @param  array<array-key, mixed>  $options
+     */
+    public static function callerTimeout(array $options): ?float
+    {
+        if (! array_key_exists(self::DEFAULT_TIMEOUT_OPTION, $options)) {
+            return null;
+        }
+
+        $timeout = self::positive($options['timeout'] ?? null);
+
+        return $timeout !== null && $timeout !== self::positive($options[self::DEFAULT_TIMEOUT_OPTION]) ? $timeout : null;
+    }
+
+    /**
      * When this transfer's deadline started: the STARTED_AT_OPTION a caller
      * passed, else the start recorded for this send's `on_stats` closure, else
      * null (now).
@@ -318,24 +385,6 @@ class StreamDeadline
         $constant = 'GuzzleHttp\\ClientInterface::MAJOR_VERSION';
 
         return defined($constant) ? constant($constant) : 7;
-    }
-
-    /**
-     * The `timeout` the caller set for this request, when it differs from the
-     * default the provider client recorded; null otherwise, and for a client
-     * that recorded no default.
-     *
-     * @param  array<array-key, mixed>  $options
-     */
-    protected static function callerTimeout(array $options): ?float
-    {
-        if (! array_key_exists(self::DEFAULT_TIMEOUT_OPTION, $options)) {
-            return null;
-        }
-
-        $timeout = self::positive($options['timeout'] ?? null);
-
-        return $timeout !== null && $timeout !== self::positive($options[self::DEFAULT_TIMEOUT_OPTION]) ? $timeout : null;
     }
 
     /**
@@ -386,11 +435,13 @@ class StreamDeadline
 
     protected static function validSeconds(mixed $value, string $source): ?float
     {
+        // "-0" is zero, like any other spelling of it.
         $invalid = is_bool($value) || ! is_numeric($value) || ! is_finite((float) $value)
-            || (float) $value < 0 || ((float) $value > 0 && (float) $value < self::MINIMUM_SECONDS);
+            || (float) $value < 0 || ((float) $value > 0 && (float) $value < self::MINIMUM_SECONDS)
+            || (float) $value > self::MAXIMUM_SECONDS;
 
         if ($invalid) {
-            throw new PrismException($source.' must be a finite number of seconds, at least 0.001, or zero to turn the total stream deadline off.');
+            throw new PrismInvalidStreamDeadlineException($source.' must be a number of seconds from 0.001 to 86400, or zero to turn the total stream deadline off.');
         }
 
         return (float) $value > 0 ? (float) $value : null;

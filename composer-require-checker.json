@@ -5,6 +5,8 @@
         "Laravel\\Mcp\\ResponseFactory",
         "Laravel\\Mcp\\Server\\Tool",
         "Laravel\\Mcp\\Support\\ValidationMessages",
-        "PHPUnit\\Framework\\Assert"
+        "PHPUnit\\Framework\\Assert",
+        "curl_version",
+        "GuzzleHttp\\Handler\\CurlHandler"
     ]
 }

@@ -20,6 +20,7 @@ use Prism\Prism\Providers\Ollama\Handlers\Stream;
 use Prism\Prism\Providers\Ollama\Handlers\Structured;
 use Prism\Prism\Providers\Ollama\Handlers\Text;
 use Prism\Prism\Providers\Provider;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Text\Request as TextRequest;
@@ -118,7 +119,7 @@ class Ollama extends Provider
         return $this->baseClient()
             ->when($this->apiKey, fn ($client) => $client->withToken($this->apiKey))
             ->withOptions($options)
-            ->when($retry !== [], fn ($client) => $client->retry(...$retry))
+            ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($baseUrl ?? $this->url);
     }
 }

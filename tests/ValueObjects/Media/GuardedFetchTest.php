@@ -499,3 +499,32 @@ it('still fetches a url whose userinfo, path and query hold escapes (the control
 
     expect($image->hasRawContent())->toBeTrue();
 });
+
+it('refuses a redirect to a HOSTNAME that resolves to an internal address', function (string $address): void {
+    // The literal-IP redirect above is the easy case. Here the Location names
+    // a host, and only resolving it shows where it points: every hop goes
+    // through the same address check, by name, before it is requested.
+    resolvesTo([
+        'public.test' => ['93.184.216.34'],
+        'inside.test' => [$address],
+    ]);
+
+    Http::fake([
+        'public.test/*' => Http::response('', 302, ['Location' => 'http://inside.test/latest/meta-data/']),
+        'inside.test/*' => Http::response('SECRET', 200),
+    ]);
+
+    try {
+        Image::fromUrl('http://public.test/x.png')->fetchPublicUrlContent();
+        expect(false)->toBeTrue('the guard should have refused the redirect');
+    } catch (PrismUrlRefused $refused) {
+        expect($refused->code())->toBe('redirect_refused');
+    }
+
+    Http::assertNotSent(fn ($request): bool => str_contains((string) $request->url(), 'inside.test'));
+    Http::assertSentCount(1);
+})->with([
+    'the metadata endpoint' => ['169.254.169.254'],
+    'IPv6 loopback' => ['::1'],
+    'IPv4-mapped loopback' => ['::ffff:127.0.0.1'],
+]);

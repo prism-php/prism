@@ -49,6 +49,9 @@ class Stream
     use CallsTools, MapsFinishReason, ValidatesResponses;
     use TracksStreamFailureUsage;
 
+    /** Consecutive empty reads after which a silent v1 stream is stopped. */
+    protected const MAX_EMPTY_READS = 100;
+
     protected StreamState $state;
 
     public function __construct(
@@ -81,6 +84,26 @@ class Stream
     }
 
     /**
+     * The native stream's per-read timeout: an explicit `read_timeout`, else a
+     * `timeout` the caller set (not the `prism.request_timeout` default the
+     * client records), else 300 seconds as before; never longer than the
+     * deadline.
+     */
+    protected function nativeReadTimeout(?StreamDeadline $deadline): float
+    {
+        $options = $this->client->getOptions();
+        $readTimeout = $options['read_timeout'] ?? null;
+
+        if (! is_bool($readTimeout) && is_numeric($readTimeout) && is_finite((float) $readTimeout) && (float) $readTimeout > 0) {
+            $seconds = (float) $readTimeout;
+        } else {
+            $seconds = StreamDeadline::callerTimeout($options) ?? 300.0;
+        }
+
+        return $deadline instanceof StreamDeadline ? min($seconds, $deadline->seconds) : $seconds;
+    }
+
+    /**
      * @return Generator<StreamEvent>
      */
     protected function processV1NativeStream(Request $request, int $depth = 0): Generator
@@ -110,7 +133,10 @@ class Stream
                 ]),
                 'content' => json_encode($this->buildRequestPayload($request, true), JSON_UNESCAPED_SLASHES),
                 'ignore_errors' => true,
-                'timeout' => $deadline instanceof StreamDeadline ? min(300.0, $deadline->seconds) : 300,
+                // Never follow a redirect: it would re-send the api-key header
+                // to wherever the endpoint points.
+                'follow_location' => 0,
+                'timeout' => $this->nativeReadTimeout($deadline),
             ],
         ]);
 
@@ -161,6 +187,8 @@ class Stream
             );
         }
 
+        $emptyReads = 0;
+
         while (! feof($stream)) {
             $line = yield from $this->readStreamValue(function () use ($stream, $deadline): string|false {
                 $deadline?->enforce(fn (): bool => fclose($stream));
@@ -170,10 +198,24 @@ class Stream
                 return $line;
             });
             if ($line === false) {
+                // A read that waited out its whole timeout, or a long run of
+                // empty reads, is a silent stream: it ends here even when the
+                // stream deadline is turned off.
+                $timedOut = stream_get_meta_data($stream)['timed_out'];
+
+                if ($timedOut || ++$emptyReads >= self::MAX_EMPTY_READS) {
+                    fclose($stream);
+
+                    throw (new PrismException('The Azure v1 stream sent nothing for '.($timedOut ? 'a whole read timeout' : self::MAX_EMPTY_READS.' reads').'; it was stopped.'))
+                        ->withStreamFailureUsage($this->streamFailureUsage());
+                }
+
                 usleep(15_000);
 
                 continue;
             }
+
+            $emptyReads = 0;
 
             $line = trim($line);
             if ($line === '') {

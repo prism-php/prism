@@ -50,6 +50,7 @@ use Prism\Prism\Providers\Anthropic\Handlers\Text;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\Events\StreamEvent;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Text\Request as TextRequest;
@@ -269,7 +270,7 @@ class Anthropic extends Provider implements DescribesProjectedPayload
                 'anthropic-beta' => $betaFeatures ?? $this->betaFeatures,
             ]))
             ->withOptions($options)
-            ->when($retry !== [], fn ($client) => $client->retry(...$retry))
+            ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($baseUrl ?? $this->url);
     }
 

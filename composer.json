@@ -34,7 +34,8 @@
         "prism-php/prism": "self.version"
     },
     "suggest": {
-        "laravel/mcp": "Required to expose Prism tools through a Laravel MCP server (LaravelMcpTool)."
+        "laravel/mcp": "Required to expose Prism tools through a Laravel MCP server (LaravelMcpTool).",
+        "ext-curl": "Required by Media::fetchPublicUrlContent(), which refuses to fetch without it (libcurl 7.34.0 or later with SSL on Guzzle 8, 7.21.2 or later on Guzzle 7)."
     },
     "config": {
         "allow-plugins": {

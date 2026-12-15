@@ -15,6 +15,7 @@ The following classes live under `Prism\Prism\Exceptions`. All extend `PrismExce
 | `PrismException` | Invalid request state, unsupported actions, tool failures or generic provider failures |
 | `PrismStructuredDecodingException` | A structured response cannot be decoded; its message includes the response text |
 | `PrismStreamDecodeException` | Stream decoding fails; inspect the previous exception privately |
+| `PrismInvalidStreamDeadlineException` | A `stream_deadline` option or `prism.stream_deadline` value is not a number of seconds from 0.001 to 86400, or 0; thrown before any request is sent |
 | `PrismStreamDeadlineExceededException` | A streamed request did not finish within its [stream deadline](/core-concepts/streaming-output#stream-deadline); exposes `deadlineSeconds` and `elapsedSeconds` |
 | `PrismUrlRefused` | An explicit guarded media fetch refuses a URL, redirect or size |
 | `PrismRateLimitedException` | A provider maps rate/quota exhaustion; exposes `rateLimits` and optional `retryAfter` seconds |
@@ -81,7 +82,7 @@ Provider requests follow a redirect only when its target has the same scheme, ho
 
 Do not substitute the unguarded fetch after a refusal. See [remote media](/input-modalities/images#fetching-remote-media) for limits and DNS-boundary details.
 
-`PrismStreamDeadlineExceededException::code()` returns `stream_deadline_exceeded`.
+`PrismStreamDeadlineExceededException::code()` returns `stream_deadline_exceeded`. `PrismInvalidStreamDeadlineException::code()` returns `invalid_stream_deadline`.
 
 `PrismRefusalException::code()` returns `response_refused`; `refusal()` exposes the provider's refusal text explicitly. `PrismRunException::code()` identifies `run_incomplete`, `run_failed` or `run_cancelled`. Its accessors include `status()`, `runId()`, `incompleteReason()`, `incompleteDetails()`, `output()`, `citations()`, `usage()` and `usageDetails()`. These diagnostics can contain partial answers and sensitive content. See [Perplexity run failures](/providers/perplexity#failures-arrive-as-http-200).
 

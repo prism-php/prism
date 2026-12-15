@@ -24,6 +24,7 @@ use Prism\Prism\Providers\Qwen\Handlers\Images;
 use Prism\Prism\Providers\Qwen\Handlers\Stream;
 use Prism\Prism\Providers\Qwen\Handlers\Structured;
 use Prism\Prism\Providers\Qwen\Handlers\Text;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Text\Request as TextRequest;
@@ -147,7 +148,7 @@ class Qwen extends Provider
         return $this->baseClient()
             ->when($this->apiKey, fn ($client) => $client->withToken($this->apiKey))
             ->withOptions($options)
-            ->when($retry !== [], fn ($client) => $client->retry(...$retry))
+            ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->when($headers !== [], fn ($client) => $client->withHeaders($headers))
             ->baseUrl($this->url);
     }

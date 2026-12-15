@@ -38,7 +38,7 @@ class Perplexity extends Provider
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
-        $textHandler = new Text($this->requestClient($request));
+        $textHandler = new Text($this->requestClient($request, stream: false));
 
         return $textHandler->handle($request);
     }
@@ -46,7 +46,7 @@ class Perplexity extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
-        $textHandler = new Structured($this->requestClient($request));
+        $textHandler = new Structured($this->requestClient($request, stream: false));
 
         return $textHandler->handle($request);
     }
@@ -54,7 +54,7 @@ class Perplexity extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
-        $handler = new Stream($this->requestClient($request));
+        $handler = new Stream($this->requestClient($request, stream: true));
 
         return $handler->handle($request);
     }
@@ -69,7 +69,7 @@ class Perplexity extends Provider
         throw new PrismPerplexityRequestException($e->response->status(), $e->response->body(), $e->response->header('X-Request-ID') ?: null);
     }
 
-    protected function requestClient(TextRequest|StructuredRequest $request): PendingRequest
+    protected function requestClient(TextRequest|StructuredRequest $request, bool $stream = false): PendingRequest
     {
         $effort = $request->providerOptions('effort') ?? $request->providerOptions('preset') ?? PresetMap::presetFor($request->model());
         $deep = $request->model() === 'sonar-deep-research' || (is_string($effort) && in_array(explode('@', $effort, 2)[0], ['medium', 'high', 'xhigh', 'wide-research'], true));
@@ -82,11 +82,12 @@ class Perplexity extends Provider
         // A deep-research stream may take as long as its timeout allows, so
         // its stream deadline is at least that (the caller's timeout when they
         // set one), unless the caller set a deadline or the config turns it off.
-        $configured = $deep ? StreamDeadline::secondsFrom([]) : null;
+        // Only a streamed request reads the stream deadline config.
+        $configured = $deep && $stream ? StreamDeadline::secondsFrom([]) : null;
         if ($configured !== null) {
             $callerTimeout = $request->clientOptions()['timeout'] ?? null;
             $callerTimeout = is_numeric($callerTimeout) && is_finite((float) $callerTimeout) && (float) $callerTimeout > 0 ? (float) $callerTimeout : 0.0;
-            $defaults[StreamDeadline::OPTION] = max($configured, (float) $timeout, $callerTimeout);
+            $defaults[StreamDeadline::OPTION] = min((float) StreamDeadline::MAXIMUM_SECONDS, max($configured, (float) $timeout, $callerTimeout));
         }
 
         return $this->client($request->clientOptions() + $defaults, $request->clientRetry());
@@ -107,7 +108,7 @@ class Perplexity extends Provider
                 fn ($client) => $client->withHeaders(['X-Pplx-Integration' => 'prism'])
             )
             ->withOptions($options)
-            ->when($retry !== [], fn ($client) => $client->retry(...$retry))
+            ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->acceptJson()
             ->baseUrl($url);
     }

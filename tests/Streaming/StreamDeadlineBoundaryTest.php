@@ -321,25 +321,6 @@ it('applies a per-request stream_deadline to a Replicate output download, and no
         && ! $request->hasHeader('Authorization'));
 });
 
-it('bounds a guarded media fetch with an endless body', function (): void {
-    config()->set('prism.stream_deadline', 30);
-    app()->instance(HostResolver::class, new class implements HostResolver
-    {
-        public function resolve(string $host): array
-        {
-            return $host === 'media.example' ? ['93.184.216.34'] : [];
-        }
-    });
-    $body = new EndlessStream(str_repeat('x', 63)."\n", secondsPerLine: 0.001, safetyLines: 5_000_000);
-    StreamDeadline::useClock(fn (): float => $body->now);
-    Http::fake(['media.example/*' => fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, [], $body))]);
-
-    expect(fn (): Image => Image::fromUrl('https://media.example/picture.png')->fetchPublicUrlContent(maxBytes: 64 * 1024 * 1024))
-        ->toThrow(PrismStreamDeadlineExceededException::class)
-        ->and($body->hitSafetyCap)->toBeFalse()
-        ->and($body->closed)->toBeTrue();
-});
-
 /** Call the middleware once with $options and a handler answering $response. */
 function throughMiddleware(array $options, Psr7Response $response): ResponseInterface
 {

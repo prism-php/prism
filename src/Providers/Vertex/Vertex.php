@@ -19,6 +19,7 @@ use Prism\Prism\Providers\Vertex\Handlers\Embeddings;
 use Prism\Prism\Providers\Vertex\Handlers\Stream;
 use Prism\Prism\Providers\Vertex\Handlers\Structured;
 use Prism\Prism\Providers\Vertex\Handlers\Text;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Text\Request as TextRequest;
@@ -121,7 +122,7 @@ class Vertex extends Provider
         return $this->baseClient()
             ->withToken($accessToken)
             ->withOptions($options)
-            ->when($retry !== [], fn ($client) => $client->retry(...$retry))
+            ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($this->buildBaseUrl());
     }
 

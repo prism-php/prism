@@ -24,6 +24,7 @@ use Prism\Prism\Providers\Requesty\Handlers\Embeddings;
 use Prism\Prism\Providers\Requesty\Handlers\Stream;
 use Prism\Prism\Providers\Requesty\Handlers\Structured;
 use Prism\Prism\Providers\Requesty\Handlers\Text;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Text\Request as TextRequest;
@@ -156,7 +157,7 @@ class Requesty extends Provider
             ]))
             ->when($this->apiKey, fn ($client) => $client->withToken($this->apiKey))
             ->withOptions($options)
-            ->when($retry !== [], fn ($client) => $client->retry(...$retry))
+            ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($baseUrl ?? $this->url);
     }
 }
