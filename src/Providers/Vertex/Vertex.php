@@ -150,6 +150,8 @@ class Vertex extends Provider
     {
         $accessToken = $this->resolveAccessToken();
         $identity = $this->mintedIdentity;
+        // Kept no longer than this one derivation needs it.
+        $this->mintedIdentity = null;
 
         $minted = $this->baseClient()->withToken($accessToken);
         // The header exactly as the client set it, before per-call options.

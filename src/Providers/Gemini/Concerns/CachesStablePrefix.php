@@ -77,6 +77,11 @@ trait CachesStablePrefix
             $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR),
         );
 
+        // A client the scope cannot read gets no derived resource at all.
+        if ($key === null) {
+            return [$messages, null];
+        }
+
         $name = Cache::remember(
             $key,
             // Expire the key slightly BEFORE the resource, so a name is never

@@ -63,6 +63,11 @@ trait CachesStablePrefix
             $this->cacheMintedCredential(),
         );
 
+        // A client the scope cannot read gets no derived resource at all.
+        if ($key === null) {
+            return [$messages, null];
+        }
+
         $name = Cache::remember(
             $key,
             max(1, $ttl - 60),

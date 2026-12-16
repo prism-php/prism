@@ -17,9 +17,13 @@ use Illuminate\Http\Client\PendingRequest;
  *
  * The scope is read from the CLIENT the request goes out on, not from the
  * provider's configuration, so a per-call credential or URL scopes the handle
- * exactly as it scopes the request. It covers the authentication headers, any
- * credential-bearing Guzzle and cURL options, and the base URL, which on
- * Vertex carries the project and location.
+ * exactly as it scopes the request. It FAILS CLOSED: every header and every
+ * client option is part of the scope except a short list known to carry no
+ * identity (timeouts, error handling, tracing and content negotiation), and
+ * when an option cannot be read as plain data (a cookie jar, a custom handler,
+ * a closure) there is no key at all and the caller derives no resource. A
+ * credential this class has never heard of therefore costs a resource write,
+ * never another tenant's handle.
  *
  * A provider that MINTS a short-lived token from a long-lived source credential
  * (a Vertex service account or an authorized user) passes that source's stable
@@ -36,55 +40,76 @@ use Illuminate\Http\Client\PendingRequest;
  */
 class CachedContentScope
 {
-    /** Header names, lowercased, that carry a credential or select an account. */
-    protected const CREDENTIAL_HEADERS = [
-        'authorization',
-        'cookie',
-        'proxy-authorization',
-        'x-api-key',
-        'x-goog-api-key',
-        'x-goog-user-project',
+    /** Header names, lowercased, that carry no identity: tracing and content negotiation. */
+    protected const IGNORED_HEADERS = [
+        'accept',
+        'accept-encoding',
+        'baggage',
+        'content-type',
+        'request-id',
+        'sentry-trace',
+        'traceparent',
+        'tracestate',
+        'user-agent',
+        'x-amzn-trace-id',
+        'x-b3-parentspanid',
+        'x-b3-sampled',
+        'x-b3-spanid',
+        'x-b3-traceid',
+        'x-request-id',
     ];
 
-    /** Guzzle options that carry a credential. */
-    protected const CREDENTIAL_OPTIONS = ['auth', 'cert', 'cookies', 'proxy', 'query', 'ssl_key'];
-
-    /** cURL options that carry a credential. Only these are read: the rest may hold closures. */
-    protected const CREDENTIAL_CURL_OPTIONS = [
-        'CURLOPT_HTTPHEADER',
-        'CURLOPT_USERPWD',
-        'CURLOPT_USERNAME',
-        'CURLOPT_PASSWORD',
-        'CURLOPT_PROXYUSERPWD',
-        'CURLOPT_XOAUTH2_BEARER',
-        'CURLOPT_SSLCERT',
-        'CURLOPT_SSLKEY',
-        'CURLOPT_COOKIE',
+    /** Client options that carry no identity: timing, error handling and transfer observers. */
+    protected const IGNORED_OPTIONS = [
+        'connect_timeout',
+        'debug',
+        'decode_content',
+        'delay',
+        'expect',
+        'http_errors',
+        'on_headers',
+        'on_stats',
+        'prism_default_timeout',
+        'progress',
+        'read_timeout',
+        'sink',
+        'stream',
+        'synchronous',
+        'timeout',
     ];
 
     /**
+     * The cache key, or null when the client carries an option that cannot be
+     * read as plain data, in which case no resource may be derived.
+     *
      * @param  string  $provider  e.g. "gemini", "vertex"
      * @param  string  $baseUrl  the base URL the request is sent to
      * @param  string  $content  the model, ttl and mapped prefix, already serialised
      * @param  array{header: string, identity: string}|null  $minted  the authorization value the provider minted, and the stable identity of the credential it minted it from
      */
-    public static function key(string $provider, PendingRequest $client, string $baseUrl, string $content, #[\SensitiveParameter] ?array $minted = null): string
+    public static function key(string $provider, PendingRequest $client, string $baseUrl, string $content, #[\SensitiveParameter] ?array $minted = null): ?string
     {
+        $material = static::credentialMaterial($client, $minted);
+
+        if ($material === null) {
+            return null;
+        }
+
         // serialize(), not JSON: a credential need not be valid UTF-8, and two
         // different byte strings must never encode alike.
         return 'prism:'.$provider.':cached-content:'.hash('sha256', serialize([
             'provider' => $provider,
             'base_url' => rtrim($baseUrl, '/'),
-            'credential' => static::credentialMaterial($client, $minted),
+            'credential' => $material,
             'content' => $content,
         ]));
     }
 
     /**
      * @param  array{header: string, identity: string}|null  $minted
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    protected static function credentialMaterial(PendingRequest $client, #[\SensitiveParameter] ?array $minted = null): array
+    protected static function credentialMaterial(PendingRequest $client, #[\SensitiveParameter] ?array $minted = null): ?array
     {
         $options = $client->getOptions();
         $material = [];
@@ -94,7 +119,7 @@ class CachedContentScope
         foreach ($headers as $name => $value) {
             $lower = strtolower(trim((string) $name));
 
-            if (! in_array($lower, static::CREDENTIAL_HEADERS, true)) {
+            if (in_array($lower, static::IGNORED_HEADERS, true)) {
                 continue;
             }
 
@@ -113,33 +138,41 @@ class CachedContentScope
 
         unset($values);
 
-        // The whole option in whatever form it takes: a query string carries a
-        // key as surely as a query array does.
-        foreach (static::CREDENTIAL_OPTIONS as $name) {
-            if (isset($options[$name])) {
-                // A cookie jar is an object: scope the cookies it holds.
-                $value = $options[$name];
-
-                // A cookie jar is an object: scope the cookies it holds. Any other
-                // object scopes to itself, so it is never shared, only not reused.
-                $material['option:'.$name] = match (true) {
-                    is_object($value) && method_exists($value, 'toArray') => $value->toArray(),
-                    is_object($value) => spl_object_hash($value),
-                    default => $value,
-                };
+        foreach ($options as $name => $value) {
+            if ($name === 'headers') {
+                continue;
             }
+            if (in_array($name, static::IGNORED_OPTIONS, true)) {
+                continue;
+            }
+            $material['option:'.$name] = $value;
         }
 
-        $curl = is_array($options['curl'] ?? null) ? $options['curl'] : [];
-
-        foreach (static::CREDENTIAL_CURL_OPTIONS as $name) {
-            if (defined($name) && array_key_exists(constant($name), $curl)) {
-                $material['curl:'.$name] = $curl[constant($name)];
-            }
+        if (! static::isPlainData($material)) {
+            return null;
         }
 
         ksort($material);
 
         return $material;
+    }
+
+    /**
+     * Scalars, nulls and arrays of them only: anything else (an object, a
+     * closure, a resource) cannot be compared by value, so it cannot scope.
+     */
+    protected static function isPlainData(mixed $value): bool
+    {
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if (! static::isPlainData($item)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $value === null || is_scalar($value);
     }
 }

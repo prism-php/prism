@@ -397,7 +397,15 @@ describe('Gemini', function (): void {
         'a proxy credential' => [['headers' => ['Proxy-Authorization' => 'Basic one']], ['headers' => ['Proxy-Authorization' => 'Basic two']], 'shared-key'],
         'credentials that are not UTF-8' => [['auth' => ['user', "pw\xFE"]], ['auth' => ['user', "pw\xFF"]], 'shared-key'],
         'a cookie header' => [['headers' => ['Cookie' => 'session=one']], ['headers' => ['Cookie' => 'session=two']], 'shared-key'],
-        'a cookie jar' => [['cookies' => CookieJar::fromArray(['session' => 'one'], 'gemini.invalid')], ['cookies' => CookieJar::fromArray(['session' => 'two'], 'gemini.invalid')], 'shared-key'],
+        'a curl proxy' => [['curl' => [CURLOPT_PROXY => 'http://one:secret@proxy.invalid:8080']], ['curl' => [CURLOPT_PROXY => 'http://two:secret@proxy.invalid:8080']], 'shared-key'],
+        'a curl proxy password' => [['curl' => [CURLOPT_PROXYPASSWORD => 'one']], ['curl' => [CURLOPT_PROXYPASSWORD => 'two']], 'shared-key'],
+        'a curl client key blob' => [['curl' => [CURLOPT_SSLKEY_BLOB => 'key-one']], ['curl' => [CURLOPT_SSLKEY_BLOB => 'key-two']], 'shared-key'],
+        'a curl cookie file' => [['curl' => [CURLOPT_COOKIEFILE => '/cookies/one']], ['curl' => [CURLOPT_COOKIEFILE => '/cookies/two']], 'shared-key'],
+        'a curl url override' => [['curl' => [CURLOPT_URL => 'https://one.invalid/']], ['curl' => [CURLOPT_URL => 'https://two.invalid/']], 'shared-key'],
+        'a curl resolve override' => [['curl' => [CURLOPT_RESOLVE => ['gemini.invalid:443:10.0.0.1']]], ['curl' => [CURLOPT_RESOLVE => ['gemini.invalid:443:10.0.0.2']]], 'shared-key'],
+        'a curl connect-to override' => [['curl' => [CURLOPT_CONNECT_TO => ['::one.invalid:']]], ['curl' => [CURLOPT_CONNECT_TO => ['::two.invalid:']]], 'shared-key'],
+        'a header Prism has never heard of' => [['headers' => ['X-Tenant' => 'one']], ['headers' => ['X-Tenant' => 'two']], 'shared-key'],
+        'an option Prism has never heard of' => [['verify' => '/ca/one.pem'], ['verify' => '/ca/two.pem'], 'shared-key'],
         'a credentialed proxy' => [['proxy' => 'http://one:secret@proxy.invalid:8080'], ['proxy' => 'http://two:secret@proxy.invalid:8080'], 'shared-key'],
         'a credential header set through curl' => [['curl' => [CURLOPT_HTTPHEADER => ['x-goog-api-key: one']]], ['curl' => [CURLOPT_HTTPHEADER => ['x-goog-api-key: two']]], 'shared-key'],
         'curl basic credentials' => [['curl' => [CURLOPT_USERPWD => 'user:one']], ['curl' => [CURLOPT_USERPWD => 'user:two']], 'shared-key'],
@@ -407,14 +415,31 @@ describe('Gemini', function (): void {
         fakeScopedProvider();
 
         foreach ([
-            ['timeout' => 30, 'headers' => ['X-Request-Id' => 'one'], 'curl' => [CURLOPT_PROGRESSFUNCTION => static fn (): int => 0]],
-            ['timeout' => 60, 'headers' => ['X-Request-Id' => 'two'], 'curl' => [CURLOPT_PROGRESSFUNCTION => static fn (): int => 0]],
+            ['timeout' => 30, 'connect_timeout' => 5, 'headers' => ['X-Request-Id' => 'one', 'traceparent' => '00-aa-01-01', 'User-Agent' => 'app/1']],
+            ['timeout' => 60, 'connect_timeout' => 9, 'headers' => ['X-Request-Id' => 'two', 'traceparent' => '00-bb-02-01', 'User-Agent' => 'app/2']],
         ] as $options) {
             scopeSend(Provider::Gemini, ['api_key' => 'tenant-a-key'], 'text', $options);
         }
 
         expect(scopeWire()['creates'])->toHaveCount(1);
     });
+
+    it('derives no resource when the client carries an option it cannot compare', function (array $options): void {
+        fakeScopedProvider();
+
+        foreach ([1, 2] as $ignored) {
+            scopeSend(Provider::Gemini, ['api_key' => 'tenant-a-key'], 'text', $options);
+        }
+
+        $wire = scopeWire();
+
+        expect($wire['creates'])->toBe([]);
+        expect(array_column($wire['generations'], 'references'))->toBe([null, null]);
+    })->with([
+        'a cookie jar' => [fn (): array => ['cookies' => CookieJar::fromArray(['session' => 'one'], 'gemini.invalid')]],
+        'a closure inside curl' => [fn (): array => ['curl' => [CURLOPT_PROGRESSFUNCTION => static fn (): int => 0]]],
+        'a redirect callback' => [fn (): array => ['allow_redirects' => ['max' => 2, 'on_redirect' => static fn () => null]]],
+    ]);
 });
 
 describe('Vertex', function (): void {
