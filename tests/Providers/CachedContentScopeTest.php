@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Providers;
 
+use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Event;
@@ -149,6 +150,40 @@ function expectEveryReferenceIsOwn(array $wire): void
 }
 
 /**
+ * One hinted, opted-in request through the named entry point.
+ */
+function scopeSend(Provider $provider, array $config, string $entry, array $clientOptions = []): void
+{
+    if ($entry === 'structured') {
+        Prism::structured()
+            ->using($provider, 'gemini-2.0-flash', $config)
+            ->withClientOptions($clientOptions)
+            ->withSchema(new ObjectSchema('result', 'The result', [new StringSchema('answer', 'The answer')], ['answer']))
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->asStructured();
+
+        return;
+    }
+
+    $pending = Prism::text()
+        ->using($provider, 'gemini-2.0-flash', $config)
+        ->withClientOptions($clientOptions)
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true]);
+
+    if ($entry === 'text') {
+        $pending->asText();
+
+        return;
+    }
+
+    foreach ($pending->asStream() as $ignored) {
+        // Drain: the request is sent as the generator is consumed.
+    }
+}
+
+/**
  * A service-account file with a key generated for this test only.
  */
 function scopeServiceAccountFile(string $email, ?string $keyId = null): string
@@ -256,15 +291,11 @@ describe('Gemini', function (): void {
         expectEveryReferenceIsOwn($wire);
     });
 
-    it('scopes the handle by endpoint and creates it on the endpoint the generation uses', function (): void {
+    it('scopes the handle by endpoint and creates it on the endpoint the generation uses', function (string $entry): void {
         fakeScopedProvider();
 
         foreach (['https://generativelanguage.googleapis.com/v1beta/models', 'https://gateway.example/v1beta/models'] as $url) {
-            Prism::text()
-                ->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => 'tenant-a-key', 'url' => $url])
-                ->withMessages(scopeHintedMessages())
-                ->withProviderOptions(['cacheStablePrefix' => true])
-                ->asText();
+            scopeSend(Provider::Gemini, ['api_key' => 'tenant-a-key', 'url' => $url], $entry);
         }
 
         $wire = scopeWire();
@@ -274,7 +305,7 @@ describe('Gemini', function (): void {
             'https://gateway.example/v1beta/cachedContents',
         ]);
         expect(array_column($wire['generations'], 'references'))->toBe(['cachedContents/resource-1', 'cachedContents/resource-2']);
-    });
+    })->with(['text', 'structured', 'stream']);
 
     it('never writes the credential, or a bare digest of it, into a cache key', function (): void {
         fakeScopedProvider();
@@ -365,7 +396,25 @@ describe('Gemini', function (): void {
         'a gateway key header' => [['headers' => ['X-Api-Key' => 'one']], ['headers' => ['X-Api-Key' => 'two']], 'shared-key'],
         'a proxy credential' => [['headers' => ['Proxy-Authorization' => 'Basic one']], ['headers' => ['Proxy-Authorization' => 'Basic two']], 'shared-key'],
         'credentials that are not UTF-8' => [['auth' => ['user', "pw\xFE"]], ['auth' => ['user', "pw\xFF"]], 'shared-key'],
+        'a cookie header' => [['headers' => ['Cookie' => 'session=one']], ['headers' => ['Cookie' => 'session=two']], 'shared-key'],
+        'a cookie jar' => [['cookies' => CookieJar::fromArray(['session' => 'one'], 'gemini.invalid')], ['cookies' => CookieJar::fromArray(['session' => 'two'], 'gemini.invalid')], 'shared-key'],
+        'a credentialed proxy' => [['proxy' => 'http://one:secret@proxy.invalid:8080'], ['proxy' => 'http://two:secret@proxy.invalid:8080'], 'shared-key'],
+        'a credential header set through curl' => [['curl' => [CURLOPT_HTTPHEADER => ['x-goog-api-key: one']]], ['curl' => [CURLOPT_HTTPHEADER => ['x-goog-api-key: two']]], 'shared-key'],
+        'curl basic credentials' => [['curl' => [CURLOPT_USERPWD => 'user:one']], ['curl' => [CURLOPT_USERPWD => 'user:two']], 'shared-key'],
     ]);
+
+    it('still reuses one handle when unrelated client options change per call', function (): void {
+        fakeScopedProvider();
+
+        foreach ([
+            ['timeout' => 30, 'headers' => ['X-Request-Id' => 'one'], 'curl' => [CURLOPT_PROGRESSFUNCTION => static fn (): int => 0]],
+            ['timeout' => 60, 'headers' => ['X-Request-Id' => 'two'], 'curl' => [CURLOPT_PROGRESSFUNCTION => static fn (): int => 0]],
+        ] as $options) {
+            scopeSend(Provider::Gemini, ['api_key' => 'tenant-a-key'], 'text', $options);
+        }
+
+        expect(scopeWire()['creates'])->toHaveCount(1);
+    });
 });
 
 describe('Vertex', function (): void {
@@ -444,13 +493,13 @@ describe('Vertex', function (): void {
         expectEveryReferenceIsOwn($wire);
     });
 
-    it('reuses one handle for one service account although every request mints a new token', function (): void {
+    it('reuses one handle for one service account although every request mints a new token', function (string $entry): void {
         fakeScopedProvider();
         $path = scopeServiceAccountFile('svc-a@project-one.iam.gserviceaccount.com');
 
         try {
             foreach ([1, 2, 3] as $ignored) {
-                scopeVertexTurn(['access_token' => null, 'credentials_path' => $path]);
+                scopeSend(Provider::Vertex, ['access_token' => null, 'credentials_path' => $path], $entry);
 
                 // The token is a JWT stamped with time(); wait for the next
                 // second so every request really carries a different token.
@@ -469,7 +518,7 @@ describe('Vertex', function (): void {
         expect(array_unique(array_column($wire['generations'], 'credential')))->toHaveCount(3);
         expect($wire['creates'])->toHaveCount(1);
         expect(array_column($wire['generations'], 'references'))->toBe(array_fill(0, 3, 'cachedContents/resource-1'));
-    });
+    })->with(['text', 'structured', 'stream']);
 
     it('gives two service accounts different handles', function (): void {
         fakeScopedProvider();

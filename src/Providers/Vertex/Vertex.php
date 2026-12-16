@@ -30,12 +30,11 @@ class Vertex extends Provider
     use InitializesClient;
 
     /**
-     * The source credential the last token was minted from, or null when the
-     * caller supplied the token. Read once, at the mint.
-     *
-     * @var array<string, mixed>|null
+     * The one-way identity of the credential the last token was minted from,
+     * or null when the caller supplied the token. Derived at the mint from the
+     * same parsed credential, so the key material itself is never kept.
      */
-    protected ?array $mintedFrom = null;
+    protected ?string $mintedIdentity = null;
 
     public function __construct(
         public readonly string $projectId,
@@ -150,16 +149,18 @@ class Vertex extends Provider
     protected function clientWithMintedCredential(array $options = [], array $retry = []): array
     {
         $accessToken = $this->resolveAccessToken();
-        // From the same parsed credential the token was minted from: one read.
-        $identity = $this->mintedCredentialIdentity($this->mintedFrom);
+        $identity = $this->mintedIdentity;
 
-        $client = $this->baseClient()
-            ->withToken($accessToken)
+        $minted = $this->baseClient()->withToken($accessToken);
+        // The header exactly as the client set it, before per-call options.
+        $header = $minted->getOptions()['headers']['Authorization'] ?? null;
+
+        $client = $minted
             ->withOptions($options)
             ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($this->buildBaseUrl());
 
-        return [$client, $identity === null ? null : ['header' => 'Bearer '.$accessToken, 'identity' => $identity]];
+        return [$client, $identity === null || ! is_string($header) ? null : ['header' => $header, 'identity' => $identity]];
     }
 
     /**
@@ -219,7 +220,7 @@ class Vertex extends Provider
 
     protected function resolveAccessToken(): string
     {
-        $this->mintedFrom = null;
+        $this->mintedIdentity = null;
 
         if ($this->accessToken !== null && $this->accessToken !== '') {
             return $this->accessToken;
@@ -252,7 +253,7 @@ class Vertex extends Provider
             throw new PrismException('Invalid Vertex AI service account credentials file');
         }
 
-        $this->mintedFrom = $credentials;
+        $this->mintedIdentity = $this->mintedCredentialIdentity($credentials);
 
         return $this->generateJwtToken($credentials);
     }
@@ -313,7 +314,7 @@ class Vertex extends Provider
             $credentials = $contents === false ? null : json_decode($contents, true);
 
             if (isset($credentials['type']) && $credentials['type'] === 'authorized_user') {
-                $this->mintedFrom = $credentials;
+                $this->mintedIdentity = $this->mintedCredentialIdentity($credentials);
 
                 return $this->refreshAccessToken($credentials);
             }

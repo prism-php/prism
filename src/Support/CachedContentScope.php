@@ -18,7 +18,7 @@ use Illuminate\Http\Client\PendingRequest;
  * The scope is read from the CLIENT the request goes out on, not from the
  * provider's configuration, so a per-call credential or URL scopes the handle
  * exactly as it scopes the request. It covers the authentication headers, any
- * Guzzle `auth`, `cert`, `ssl_key` and `query` options, and the base URL, which on
+ * credential-bearing Guzzle and cURL options, and the base URL, which on
  * Vertex carries the project and location.
  *
  * A provider that MINTS a short-lived token from a long-lived source credential
@@ -39,6 +39,7 @@ class CachedContentScope
     /** Header names, lowercased, that carry a credential or select an account. */
     protected const CREDENTIAL_HEADERS = [
         'authorization',
+        'cookie',
         'proxy-authorization',
         'x-api-key',
         'x-goog-api-key',
@@ -46,7 +47,20 @@ class CachedContentScope
     ];
 
     /** Guzzle options that carry a credential. */
-    protected const CREDENTIAL_OPTIONS = ['auth', 'cert', 'ssl_key', 'query'];
+    protected const CREDENTIAL_OPTIONS = ['auth', 'cert', 'cookies', 'proxy', 'query', 'ssl_key'];
+
+    /** cURL options that carry a credential. Only these are read: the rest may hold closures. */
+    protected const CREDENTIAL_CURL_OPTIONS = [
+        'CURLOPT_HTTPHEADER',
+        'CURLOPT_USERPWD',
+        'CURLOPT_USERNAME',
+        'CURLOPT_PASSWORD',
+        'CURLOPT_PROXYUSERPWD',
+        'CURLOPT_XOAUTH2_BEARER',
+        'CURLOPT_SSLCERT',
+        'CURLOPT_SSLKEY',
+        'CURLOPT_COOKIE',
+    ];
 
     /**
      * @param  string  $provider  e.g. "gemini", "vertex"
@@ -103,7 +117,24 @@ class CachedContentScope
         // key as surely as a query array does.
         foreach (static::CREDENTIAL_OPTIONS as $name) {
             if (isset($options[$name])) {
-                $material['option:'.$name] = $options[$name];
+                // A cookie jar is an object: scope the cookies it holds.
+                $value = $options[$name];
+
+                // A cookie jar is an object: scope the cookies it holds. Any other
+                // object scopes to itself, so it is never shared, only not reused.
+                $material['option:'.$name] = match (true) {
+                    is_object($value) && method_exists($value, 'toArray') => $value->toArray(),
+                    is_object($value) => spl_object_hash($value),
+                    default => $value,
+                };
+            }
+        }
+
+        $curl = is_array($options['curl'] ?? null) ? $options['curl'] : [];
+
+        foreach (static::CREDENTIAL_CURL_OPTIONS as $name) {
+            if (defined($name) && array_key_exists(constant($name), $curl)) {
+                $material['curl:'.$name] = $curl[constant($name)];
             }
         }
 
