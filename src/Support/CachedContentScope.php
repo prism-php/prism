@@ -27,10 +27,10 @@ use Illuminate\Http\Client\PendingRequest;
  * token) therefore stops matching its previous handle, which costs one extra
  * resource write and never hands one credential another's resource.
  */
-final class CachedContentScope
+class CachedContentScope
 {
     /** Header names, lowercased, that carry a credential or select an account. */
-    private const CREDENTIAL_HEADERS = [
+    protected const CREDENTIAL_HEADERS = [
         'authorization',
         'x-goog-api-key',
         'x-goog-user-project',
@@ -46,7 +46,7 @@ final class CachedContentScope
         return 'prism:'.$provider.':cached-content:'.hash('sha256', json_encode([
             'provider' => $provider,
             'base_url' => rtrim($baseUrl, '/'),
-            'credential' => self::credentialMaterial($client),
+            'credential' => static::credentialMaterial($client),
             'content' => $content,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
     }
@@ -54,7 +54,7 @@ final class CachedContentScope
     /**
      * @return array<string, mixed>
      */
-    private static function credentialMaterial(PendingRequest $client): array
+    protected static function credentialMaterial(PendingRequest $client): array
     {
         $options = $client->getOptions();
         $material = [];
@@ -64,7 +64,7 @@ final class CachedContentScope
         foreach ($headers as $name => $value) {
             $lower = strtolower(trim((string) $name));
 
-            if (in_array($lower, self::CREDENTIAL_HEADERS, true)) {
+            if (in_array($lower, static::CREDENTIAL_HEADERS, true)) {
                 $material['header:'.$lower] = $value;
             }
         }
