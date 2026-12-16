@@ -45,10 +45,13 @@ class Vertex extends Provider
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        [$client, $minted] = $this->clientWithMintedCredential($request->clientOptions(), $request->clientRetry());
+
         $handler = new Text(
-            $this->client($request->clientOptions(), $request->clientRetry()),
+            $client,
             $request->model(),
             $this->buildBaseUrl(),
+            $minted,
         );
 
         return $handler->handle($request);
@@ -57,10 +60,13 @@ class Vertex extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        [$client, $minted] = $this->clientWithMintedCredential($request->clientOptions(), $request->clientRetry());
+
         $handler = new Structured(
-            $this->client($request->clientOptions(), $request->clientRetry()),
+            $client,
             $request->model(),
             $this->buildBaseUrl(),
+            $minted,
         );
 
         return $handler->handle($request);
@@ -80,10 +86,13 @@ class Vertex extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        [$client, $minted] = $this->clientWithMintedCredential($request->clientOptions(), $request->clientRetry());
+
         $handler = new Stream(
-            $this->client($request->clientOptions(), $request->clientRetry()),
+            $client,
             $request->model(),
             $this->buildBaseUrl(),
+            $minted,
         );
 
         return $handler->handle($request);
@@ -117,13 +126,82 @@ class Vertex extends Provider
      */
     protected function client(array $options = [], array $retry = []): PendingRequest
     {
-        $accessToken = $this->resolveAccessToken();
+        return $this->clientWithMintedCredential($options, $retry)[0];
+    }
 
-        return $this->baseClient()
+    /**
+     * The client, and -- when this provider minted the token from a long-lived
+     * credential -- the header it set and that credential's stable identity,
+     * so a cached-content handle is scoped by the credential rather than by a
+     * token that changes on every request.
+     *
+     * @param  array<string, mixed>  $options
+     * @param  array<mixed>  $retry
+     * @return array{0: PendingRequest, 1: array{header: string, identity: string}|null}
+     */
+    protected function clientWithMintedCredential(array $options = [], array $retry = []): array
+    {
+        $accessToken = $this->resolveAccessToken();
+        $identity = $this->mintedCredentialIdentity();
+
+        $client = $this->baseClient()
             ->withToken($accessToken)
             ->withOptions($options)
             ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($this->buildBaseUrl());
+
+        return [$client, $identity === null ? null : ['header' => 'Bearer '.$accessToken, 'identity' => $identity]];
+    }
+
+    /**
+     * A stable, one-way identity for the long-lived credential a token is
+     * minted from: the service account (email, key id and a digest of the key) or the authorized
+     * user (client id and a digest of the refresh token). Null when the caller
+     * supplied the access token, which is then its own identity. Only ever
+     * hashed into a cache key; never logged or sent.
+     */
+    protected function mintedCredentialIdentity(): ?string
+    {
+        if ($this->accessToken !== null && $this->accessToken !== '') {
+            return null;
+        }
+
+        if ($this->credentialsPath !== null && $this->credentialsPath !== '') {
+            return $this->identityFromCredentialsFile($this->credentialsPath);
+        }
+
+        $adcPath = getenv('GOOGLE_APPLICATION_CREDENTIALS');
+
+        // The same file resolveAccessToken() mints from.
+        if ($adcPath !== false && $adcPath !== '' && file_exists($adcPath)) {
+            return $this->identityFromCredentialsFile($adcPath);
+        }
+
+        return $this->identityFromCredentialsFile($this->getDefaultAdcPath());
+    }
+
+    protected function identityFromCredentialsFile(string $path): ?string
+    {
+        $contents = is_file($path) ? file_get_contents($path) : false;
+        $credentials = $contents === false ? null : json_decode($contents, true);
+
+        if (! is_array($credentials)) {
+            return null;
+        }
+
+        if (is_string($credentials['client_email'] ?? null) && is_string($credentials['private_key'] ?? null)) {
+            $keyId = is_string($credentials['private_key_id'] ?? null) ? $credentials['private_key_id'] : '';
+
+            return 'service_account:'.$credentials['client_email'].'|'.$keyId.'|'.hash('sha256', $credentials['private_key']);
+        }
+
+        if (($credentials['type'] ?? null) === 'authorized_user'
+            && is_string($credentials['client_id'] ?? null)
+            && is_string($credentials['refresh_token'] ?? null)) {
+            return 'authorized_user:'.$credentials['client_id'].'|'.hash('sha256', $credentials['refresh_token']);
+        }
+
+        return null;
     }
 
     protected function buildBaseUrl(): string

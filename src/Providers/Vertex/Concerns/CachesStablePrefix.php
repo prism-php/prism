@@ -60,6 +60,7 @@ trait CachesStablePrefix
             $this->client,
             $this->cacheBaseUrl(),
             $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR),
+            $this->cacheMintedCredential(),
         );
 
         $name = Cache::remember(
@@ -118,4 +119,13 @@ trait CachesStablePrefix
 
     /** The provider's base URL, which knows the project and region. */
     abstract protected function cacheBaseUrl(): string;
+
+    /**
+     * The authorization value the provider minted for this request, and the
+     * stable identity of the credential it was minted from; null when the
+     * caller supplied the token.
+     *
+     * @return array{header: string, identity: string}|null
+     */
+    abstract protected function cacheMintedCredential(): ?array;
 }

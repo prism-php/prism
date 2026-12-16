@@ -60,7 +60,15 @@ function fakeScopedProvider(): void
 {
     $created = 0;
 
-    Http::fake(function (ClientRequest $request) use (&$created) {
+    $minted = 0;
+
+    Http::fake(function (ClientRequest $request) use (&$created, &$minted) {
+        if (str_contains($request->url(), 'oauth2.googleapis.com')) {
+            $minted++;
+
+            return Http::response(['access_token' => 'refreshed-token-'.$minted]);
+        }
+
         if (str_contains($request->url(), 'cachedContents')) {
             $created++;
 
@@ -95,6 +103,10 @@ function scopeWire(): array
     $generations = [];
 
     foreach (Http::recorded() as [$request, $response]) {
+        if (str_contains((string) $request->url(), 'oauth2.googleapis.com')) {
+            continue;
+        }
+
         if (str_contains((string) $request->url(), 'cachedContents')) {
             $creates[] = [
                 'credential' => wireCredential($request),
@@ -134,6 +146,41 @@ function expectEveryReferenceIsOwn(array $wire): void
         expect($owner)->toHaveKey($generation['references']);
         expect($owner[$generation['references']])->toBe($generation['credential']);
     }
+}
+
+/**
+ * A service-account file with a key generated for this test only.
+ */
+function scopeServiceAccountFile(string $email): string
+{
+    // Windows PHP builds ship their OpenSSL config beside the binary rather
+    // than where OpenSSL looks for it.
+    $bundled = dirname(PHP_BINARY).'/extras/ssl/openssl.cnf';
+    $options = ['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]
+        + (is_file($bundled) ? ['config' => $bundled] : []);
+
+    $key = openssl_pkey_new($options);
+    openssl_pkey_export($key, $pem, null, $options);
+
+    $path = tempnam(sys_get_temp_dir(), 'prism-sa-');
+    file_put_contents($path, json_encode([
+        'type' => 'service_account',
+        'client_email' => $email,
+        'private_key_id' => 'key-'.md5($email),
+        'private_key' => $pem,
+    ], JSON_THROW_ON_ERROR));
+
+    return $path;
+}
+
+function scopeVertexTurn(array $config, array $clientOptions = []): void
+{
+    Prism::text()
+        ->using(Provider::Vertex, 'gemini-2.0-flash', $config)
+        ->withClientOptions($clientOptions)
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true])
+        ->asText();
 }
 
 describe('Gemini', function (): void {
@@ -248,6 +295,49 @@ describe('Gemini', function (): void {
         expect($keys[0])->not->toContain(hash('sha256', 'tenant-a-key'));
         expect($keys[0])->toStartWith('prism:gemini:cached-content:');
     });
+
+    it('scopes every value of a credential header, under every spelling of its name', function (): void {
+        fakeScopedProvider();
+
+        foreach (['tenant-a-key', 'tenant-b-key'] as $key) {
+            Prism::text()
+                ->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => $key])
+                ->withClientOptions(['headers' => ['X-Goog-Api-Key' => 'shared-extra']])
+                ->withMessages(scopeHintedMessages())
+                ->withProviderOptions(['cacheStablePrefix' => true])
+                ->asText();
+        }
+
+        $wire = scopeWire();
+
+        expect($wire['creates'])->toHaveCount(2);
+        expect(array_column($wire['generations'], 'references'))->toBe(['cachedContents/resource-1', 'cachedContents/resource-2']);
+    });
+
+    it('scopes a per-call credential header override and a key query parameter', function (): void {
+        fakeScopedProvider();
+
+        foreach ([
+            ['headers' => ['x-goog-api-key' => 'override-one']],
+            ['headers' => ['x-goog-api-key' => 'override-two']],
+            ['query' => ['key' => 'query-one']],
+            ['query' => ['key' => 'query-two']],
+        ] as $options) {
+            Prism::text()
+                ->using(Provider::Gemini, 'gemini-2.0-flash')
+                ->withClientOptions($options)
+                ->withMessages(scopeHintedMessages())
+                ->withProviderOptions(['cacheStablePrefix' => true])
+                ->asText();
+        }
+
+        $wire = scopeWire();
+
+        expect($wire['creates'])->toHaveCount(4);
+        expect(array_column($wire['generations'], 'references'))->toBe([
+            'cachedContents/resource-1', 'cachedContents/resource-2', 'cachedContents/resource-3', 'cachedContents/resource-4',
+        ]);
+    });
 });
 
 describe('Vertex', function (): void {
@@ -324,5 +414,105 @@ describe('Vertex', function (): void {
 
         expect($wire['creates'])->toHaveCount(1);
         expectEveryReferenceIsOwn($wire);
+    });
+
+    it('reuses one handle for one service account although every request mints a new token', function (): void {
+        fakeScopedProvider();
+        $path = scopeServiceAccountFile('svc-a@project-one.iam.gserviceaccount.com');
+
+        try {
+            foreach ([1, 2, 3] as $ignored) {
+                scopeVertexTurn(['access_token' => null, 'credentials_path' => $path]);
+
+                // The token is a JWT stamped with time(); wait for the next
+                // second so every request really carries a different token.
+                $second = time();
+
+                while (time() === $second) {
+                    usleep(20_000);
+                }
+            }
+        } finally {
+            unlink($path);
+        }
+
+        $wire = scopeWire();
+
+        expect(array_unique(array_column($wire['generations'], 'credential')))->toHaveCount(3);
+        expect($wire['creates'])->toHaveCount(1);
+        expect(array_column($wire['generations'], 'references'))->toBe(array_fill(0, 3, 'cachedContents/resource-1'));
+    });
+
+    it('gives two service accounts different handles', function (): void {
+        fakeScopedProvider();
+        $paths = [
+            scopeServiceAccountFile('svc-a@project-one.iam.gserviceaccount.com'),
+            scopeServiceAccountFile('svc-b@project-one.iam.gserviceaccount.com'),
+        ];
+
+        try {
+            foreach ($paths as $path) {
+                scopeVertexTurn(['access_token' => null, 'credentials_path' => $path]);
+            }
+        } finally {
+            array_map(unlink(...), $paths);
+        }
+
+        $wire = scopeWire();
+
+        expect($wire['creates'])->toHaveCount(2);
+        expectEveryReferenceIsOwn($wire);
+    });
+
+    it('scopes a per-call authorization override by its own value, not by the service account', function (): void {
+        fakeScopedProvider();
+        $path = scopeServiceAccountFile('svc-a@project-one.iam.gserviceaccount.com');
+
+        try {
+            scopeVertexTurn(['access_token' => null, 'credentials_path' => $path]);
+            scopeVertexTurn(['access_token' => null, 'credentials_path' => $path], ['headers' => ['Authorization' => 'Bearer someone-else']]);
+        } finally {
+            unlink($path);
+        }
+
+        $wire = scopeWire();
+
+        expect($wire['creates'])->toHaveCount(2);
+        expect($wire['generations'][1]['credential'])->toBe('Bearer someone-else');
+        expectEveryReferenceIsOwn($wire);
+    });
+
+    it('reuses one handle for one authorized user across refreshed tokens, and separates two users', function (): void {
+        fakeScopedProvider();
+        $home = sys_get_temp_dir().'/prism-adc-'.bin2hex(random_bytes(4));
+        $saved = ['HOME' => getenv('HOME'), 'APPDATA' => getenv('APPDATA'), 'GOOGLE_APPLICATION_CREDENTIALS' => getenv('GOOGLE_APPLICATION_CREDENTIALS')];
+        $adc = fn (string $refresh): string => json_encode(['type' => 'authorized_user', 'client_id' => 'client', 'client_secret' => 'secret', 'refresh_token' => $refresh], JSON_THROW_ON_ERROR);
+
+        mkdir($home.'/gcloud', 0777, true);
+        mkdir($home.'/.config/gcloud', 0777, true);
+        putenv('HOME='.$home);
+        putenv('APPDATA='.$home);
+        putenv('GOOGLE_APPLICATION_CREDENTIALS');
+
+        try {
+            foreach (['user-one', 'user-one', 'user-two'] as $refresh) {
+                file_put_contents($home.'/gcloud/application_default_credentials.json', $adc($refresh));
+                file_put_contents($home.'/.config/gcloud/application_default_credentials.json', $adc($refresh));
+                scopeVertexTurn(['access_token' => null]);
+            }
+        } finally {
+            foreach ($saved as $name => $value) {
+                putenv($value === false ? $name : $name.'='.$value);
+            }
+
+            array_map(unlink(...), [$home.'/gcloud/application_default_credentials.json', $home.'/.config/gcloud/application_default_credentials.json']);
+            array_map(rmdir(...), [$home.'/gcloud', $home.'/.config/gcloud', $home.'/.config', $home]);
+        }
+
+        $wire = scopeWire();
+
+        expect(array_column($wire['generations'], 'credential'))->toBe(['Bearer refreshed-token-1', 'Bearer refreshed-token-2', 'Bearer refreshed-token-3']);
+        expect($wire['creates'])->toHaveCount(2);
+        expect(array_column($wire['generations'], 'references'))->toBe(['cachedContents/resource-1', 'cachedContents/resource-1', 'cachedContents/resource-2']);
     });
 });

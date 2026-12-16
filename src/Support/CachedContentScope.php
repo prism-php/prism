@@ -21,11 +21,18 @@ use Illuminate\Http\Client\PendingRequest;
  * Guzzle `auth` option or `key` query parameter, and the base URL, which on
  * Vertex carries the project and location.
  *
+ * A provider that MINTS a short-lived token from a long-lived source credential
+ * (a Vertex service account or an authorized user) passes that source's stable
+ * identity together with the exact header value it minted. The minted header is
+ * then scoped by the identity, so a fresh token per request still reuses the
+ * handle. Any other value in that header, such as a per-call override, is
+ * scoped by its own value as before.
+ *
  * ONE-WAY. The credential is hashed together with everything else into a single
  * digest; neither the credential nor a digest of it alone appears in the key,
- * and nothing here logs. A credential that rotates (a short-lived Vertex access
- * token) therefore stops matching its previous handle, which costs one extra
- * resource write and never hands one credential another's resource.
+ * and nothing here logs. A caller-supplied token that rotates stops matching
+ * its previous handle, which costs one extra resource write and never hands
+ * one credential another's resource.
  */
 class CachedContentScope
 {
@@ -40,21 +47,23 @@ class CachedContentScope
      * @param  string  $provider  e.g. "gemini", "vertex"
      * @param  string  $baseUrl  the base URL the request is sent to
      * @param  string  $content  the model, ttl and mapped prefix, already serialised
+     * @param  array{header: string, identity: string}|null  $minted  the authorization value the provider minted, and the stable identity of the credential it minted it from
      */
-    public static function key(string $provider, PendingRequest $client, string $baseUrl, string $content): string
+    public static function key(string $provider, PendingRequest $client, string $baseUrl, string $content, #[\SensitiveParameter] ?array $minted = null): string
     {
         return 'prism:'.$provider.':cached-content:'.hash('sha256', json_encode([
             'provider' => $provider,
             'base_url' => rtrim($baseUrl, '/'),
-            'credential' => static::credentialMaterial($client),
+            'credential' => static::credentialMaterial($client, $minted),
             'content' => $content,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
     }
 
     /**
+     * @param  array{header: string, identity: string}|null  $minted
      * @return array<string, mixed>
      */
-    protected static function credentialMaterial(PendingRequest $client): array
+    protected static function credentialMaterial(PendingRequest $client, #[\SensitiveParameter] ?array $minted = null): array
     {
         $options = $client->getOptions();
         $material = [];
@@ -64,10 +73,24 @@ class CachedContentScope
         foreach ($headers as $name => $value) {
             $lower = strtolower(trim((string) $name));
 
-            if (in_array($lower, static::CREDENTIAL_HEADERS, true)) {
-                $material['header:'.$lower] = $value;
+            if (! in_array($lower, static::CREDENTIAL_HEADERS, true)) {
+                continue;
+            }
+
+            // Every value under every spelling of the name: two spellings are
+            // two headers on the wire, and both decide whose request it is.
+            foreach (is_array($value) ? $value : [$value] as $one) {
+                $material['header:'.$lower][] = $lower === 'authorization' && $minted !== null && $one === $minted['header']
+                    ? ['minted-from' => $minted['identity']]
+                    : $one;
             }
         }
+
+        foreach ($material as &$values) {
+            sort($values);
+        }
+
+        unset($values);
 
         if (isset($options['auth'])) {
             $material['auth'] = $options['auth'];
