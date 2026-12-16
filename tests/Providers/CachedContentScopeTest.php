@@ -438,7 +438,7 @@ describe('Gemini', function (): void {
     })->with([
         'a cookie jar' => [fn (): array => ['cookies' => CookieJar::fromArray(['session' => 'one'], 'gemini.invalid')]],
         'a closure inside curl' => [fn (): array => ['curl' => [CURLOPT_PROGRESSFUNCTION => static fn (): int => 0]]],
-        'a redirect callback' => [fn (): array => ['allow_redirects' => ['max' => 2, 'on_redirect' => static fn () => null]]],
+        'a redirect callback' => [fn (): array => ['allow_redirects' => ['max' => 2, 'on_redirect' => static fn (): null => null]]],
     ]);
 });
 
@@ -661,5 +661,18 @@ describe('Vertex', function (): void {
 
         expect(array_unique(array_column($wire['generations'], 'credential')))->toHaveCount(2);
         expect($wire['creates'])->toHaveCount(1);
+    });
+
+    it('derives no resource when the client carries an option it cannot compare', function (): void {
+        fakeScopedProvider();
+
+        foreach ([1, 2] as $ignored) {
+            scopeSend(Provider::Vertex, ['access_token' => 'account-a-token'], 'text', ['cookies' => CookieJar::fromArray(['session' => 'one'], 'aiplatform.invalid')]);
+        }
+
+        $wire = scopeWire();
+
+        expect($wire['creates'])->toBe([]);
+        expect(array_column($wire['generations'], 'references'))->toBe([null, null]);
     });
 });
