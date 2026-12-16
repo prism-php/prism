@@ -18,7 +18,7 @@ use Illuminate\Http\Client\PendingRequest;
  * The scope is read from the CLIENT the request goes out on, not from the
  * provider's configuration, so a per-call credential or URL scopes the handle
  * exactly as it scopes the request. It covers the authentication headers, any
- * Guzzle `auth` option or `key` query parameter, and the base URL, which on
+ * Guzzle `auth`, `cert`, `ssl_key` and `query` options, and the base URL, which on
  * Vertex carries the project and location.
  *
  * A provider that MINTS a short-lived token from a long-lived source credential
@@ -39,9 +39,14 @@ class CachedContentScope
     /** Header names, lowercased, that carry a credential or select an account. */
     protected const CREDENTIAL_HEADERS = [
         'authorization',
+        'proxy-authorization',
+        'x-api-key',
         'x-goog-api-key',
         'x-goog-user-project',
     ];
+
+    /** Guzzle options that carry a credential. */
+    protected const CREDENTIAL_OPTIONS = ['auth', 'cert', 'ssl_key', 'query'];
 
     /**
      * @param  string  $provider  e.g. "gemini", "vertex"
@@ -51,12 +56,14 @@ class CachedContentScope
      */
     public static function key(string $provider, PendingRequest $client, string $baseUrl, string $content, #[\SensitiveParameter] ?array $minted = null): string
     {
-        return 'prism:'.$provider.':cached-content:'.hash('sha256', json_encode([
+        // serialize(), not JSON: a credential need not be valid UTF-8, and two
+        // different byte strings must never encode alike.
+        return 'prism:'.$provider.':cached-content:'.hash('sha256', serialize([
             'provider' => $provider,
             'base_url' => rtrim($baseUrl, '/'),
             'credential' => static::credentialMaterial($client, $minted),
             'content' => $content,
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        ]));
     }
 
     /**
@@ -92,14 +99,12 @@ class CachedContentScope
 
         unset($values);
 
-        if (isset($options['auth'])) {
-            $material['auth'] = $options['auth'];
-        }
-
-        $query = $options['query'] ?? null;
-
-        if (is_array($query) && isset($query['key'])) {
-            $material['query:key'] = $query['key'];
+        // The whole option in whatever form it takes: a query string carries a
+        // key as surely as a query array does.
+        foreach (static::CREDENTIAL_OPTIONS as $name) {
+            if (isset($options[$name])) {
+                $material['option:'.$name] = $options[$name];
+            }
         }
 
         ksort($material);

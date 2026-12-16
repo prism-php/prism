@@ -151,7 +151,7 @@ function expectEveryReferenceIsOwn(array $wire): void
 /**
  * A service-account file with a key generated for this test only.
  */
-function scopeServiceAccountFile(string $email): string
+function scopeServiceAccountFile(string $email, ?string $keyId = null): string
 {
     // Windows PHP builds ship their OpenSSL config beside the binary rather
     // than where OpenSSL looks for it.
@@ -166,7 +166,7 @@ function scopeServiceAccountFile(string $email): string
     file_put_contents($path, json_encode([
         'type' => 'service_account',
         'client_email' => $email,
-        'private_key_id' => 'key-'.md5($email),
+        'private_key_id' => $keyId ?? 'key-'.md5($email),
         'private_key' => $pem,
     ], JSON_THROW_ON_ERROR));
 
@@ -299,10 +299,10 @@ describe('Gemini', function (): void {
     it('scopes every value of a credential header, under every spelling of its name', function (): void {
         fakeScopedProvider();
 
-        foreach (['tenant-a-key', 'tenant-b-key'] as $key) {
+        foreach (['tenant-one', 'tenant-two'] as $extra) {
             Prism::text()
-                ->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => $key])
-                ->withClientOptions(['headers' => ['X-Goog-Api-Key' => 'shared-extra']])
+                ->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => 'shared-key'])
+                ->withClientOptions(['headers' => ['X-Goog-Api-Key' => $extra]])
                 ->withMessages(scopeHintedMessages())
                 ->withProviderOptions(['cacheStablePrefix' => true])
                 ->asText();
@@ -338,6 +338,34 @@ describe('Gemini', function (): void {
             'cachedContents/resource-1', 'cachedContents/resource-2', 'cachedContents/resource-3', 'cachedContents/resource-4',
         ]);
     });
+
+    it('scopes credential client options in every form they take', function (array $first, array $second, string $config): void {
+        fakeScopedProvider();
+        config()->set('prism.providers.gemini.api_key', $config);
+
+        foreach ([$first, $second] as $options) {
+            Prism::text()
+                ->using(Provider::Gemini, 'gemini-2.0-flash')
+                ->withClientOptions($options)
+                ->withMessages(scopeHintedMessages())
+                ->withProviderOptions(['cacheStablePrefix' => true])
+                ->asText();
+        }
+
+        $wire = scopeWire();
+
+        expect($wire['creates'])->toHaveCount(2);
+        expect(array_column($wire['generations'], 'references'))->toBe(['cachedContents/resource-1', 'cachedContents/resource-2']);
+    })->with([
+        'a query string, no configured key' => [['query' => 'key=one'], ['query' => 'key=two'], ''],
+        'a query string beside a configured key' => [['query' => 'key=one'], ['query' => 'key=two'], 'shared-key'],
+        'the auth option' => [['auth' => ['user', 'one']], ['auth' => ['user', 'two']], 'shared-key'],
+        'a client certificate' => [['cert' => '/certs/one.pem'], ['cert' => '/certs/two.pem'], 'shared-key'],
+        'a second value of a credential header' => [['headers' => ['x-goog-api-key' => ['a', 'b']]], ['headers' => ['x-goog-api-key' => ['a', 'c']]], 'shared-key'],
+        'a gateway key header' => [['headers' => ['X-Api-Key' => 'one']], ['headers' => ['X-Api-Key' => 'two']], 'shared-key'],
+        'a proxy credential' => [['headers' => ['Proxy-Authorization' => 'Basic one']], ['headers' => ['Proxy-Authorization' => 'Basic two']], 'shared-key'],
+        'credentials that are not UTF-8' => [['auth' => ['user', "pw\xFE"]], ['auth' => ['user', "pw\xFF"]], 'shared-key'],
+    ]);
 });
 
 describe('Vertex', function (): void {
@@ -514,5 +542,50 @@ describe('Vertex', function (): void {
         expect(array_column($wire['generations'], 'credential'))->toBe(['Bearer refreshed-token-1', 'Bearer refreshed-token-2', 'Bearer refreshed-token-3']);
         expect($wire['creates'])->toHaveCount(2);
         expect(array_column($wire['generations'], 'references'))->toBe(['cachedContents/resource-1', 'cachedContents/resource-1', 'cachedContents/resource-2']);
+    });
+
+    it('gives two keys of one service account, under one key id, different handles', function (): void {
+        fakeScopedProvider();
+        $paths = [
+            scopeServiceAccountFile('svc-a@project-one.iam.gserviceaccount.com', 'same-key-id'),
+            scopeServiceAccountFile('svc-a@project-one.iam.gserviceaccount.com', 'same-key-id'),
+        ];
+
+        try {
+            foreach ($paths as $path) {
+                scopeVertexTurn(['access_token' => null, 'credentials_path' => $path]);
+            }
+        } finally {
+            array_map(unlink(...), $paths);
+        }
+
+        expect(scopeWire()['creates'])->toHaveCount(2);
+    });
+
+    it('reuses one handle for a service account found through GOOGLE_APPLICATION_CREDENTIALS', function (): void {
+        fakeScopedProvider();
+        $path = scopeServiceAccountFile('svc-adc@project-one.iam.gserviceaccount.com');
+        $saved = getenv('GOOGLE_APPLICATION_CREDENTIALS');
+        putenv('GOOGLE_APPLICATION_CREDENTIALS='.$path);
+
+        try {
+            foreach ([1, 2] as $ignored) {
+                scopeVertexTurn(['access_token' => null, 'credentials_path' => null]);
+
+                $second = time();
+
+                while (time() === $second) {
+                    usleep(20_000);
+                }
+            }
+        } finally {
+            putenv($saved === false ? 'GOOGLE_APPLICATION_CREDENTIALS' : 'GOOGLE_APPLICATION_CREDENTIALS='.$saved);
+            unlink($path);
+        }
+
+        $wire = scopeWire();
+
+        expect(array_unique(array_column($wire['generations'], 'credential')))->toHaveCount(2);
+        expect($wire['creates'])->toHaveCount(1);
     });
 });
