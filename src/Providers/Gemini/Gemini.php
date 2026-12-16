@@ -62,7 +62,8 @@ class Gemini extends Provider
     {
         $handler = new Text(
             $this->client($request->clientOptions(), $request->clientRetry()),
-            $this->apiKey
+            $this->apiKey,
+            $this->url,
         );
 
         return $handler->handle($request);
@@ -71,10 +72,10 @@ class Gemini extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
-        $handler = new Structured($this->client(
-            $request->clientOptions(),
-            $request->clientRetry()
-        ));
+        $handler = new Structured(
+            $this->client($request->clientOptions(), $request->clientRetry()),
+            $this->url,
+        );
 
         return $handler->handle($request);
     }
@@ -117,7 +118,8 @@ class Gemini extends Provider
     {
         $handler = new Stream(
             $this->client($request->clientOptions(), $request->clientRetry()),
-            $this->apiKey
+            $this->apiKey,
+            $this->url,
         );
 
         return $handler->handle($request);

@@ -37,6 +37,8 @@ class Text
     public function __construct(
         protected PendingRequest $client,
         #[\SensitiveParameter] protected string $apiKey,
+        /** The provider's base URL: the endpoint a cached resource is created on and scoped to. */
+        protected string $baseUrl = '',
     ) {
         $this->responseBuilder = new ResponseBuilder;
     }
@@ -267,5 +269,10 @@ class Text
         }
 
         return false;
+    }
+
+    protected function cacheBaseUrl(): string
+    {
+        return $this->baseUrl;
     }
 }

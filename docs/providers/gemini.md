@@ -353,7 +353,7 @@ For complete documentation on combining tools with structured output, see [Struc
 
 ## Caching
 
-For text, structured and streaming requests, `cachedContentName` references an existing cached-content resource. You can also mark a stable message prefix with `withCacheHint()` and opt in through `cacheStablePrefix => true`, or an integer TTL in seconds. Opting in can create a billable cache resource. The default TTL is one hour unless the hint specifies one; integer TTLs have a minimum of 60 seconds. An explicit `cachedContentName` takes precedence. Without both a stable prefix and a remaining prompt, Prism does not create a resource.
+For text, structured and streaming requests, `cachedContentName` references an existing cached-content resource. You can also mark a stable message prefix with `withCacheHint()` and opt in through `cacheStablePrefix => true`, or an integer TTL in seconds. Opting in can create a billable cache resource. The default TTL is one hour unless the hint specifies one; integer TTLs have a minimum of 60 seconds. An explicit `cachedContentName` takes precedence. Without both a stable prefix and a remaining prompt, Prism does not create a resource. A derived resource is reused only for the same credential, endpoint, model, TTL and prefix.
 
 Prism supports Gemini prompt caching, though due to Gemini requiring you first upload the cached content, it works a little differently to other providers.
 

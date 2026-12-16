@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Cache;
 use Prism\Prism\Contracts\DeclaresCacheStability;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\Gemini\Maps\MessageMap;
+use Prism\Prism\Support\CachedContentScope;
 use Prism\Prism\Support\CacheHints;
 
 /**
@@ -51,10 +52,18 @@ trait CachesStablePrefix
         }
 
         $ttl = $this->cachedPrefixTtl($prefix, $providerOptions);
-        $digest = hash('sha256', $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR));
+        // Scoped by the credential and the project/location endpoint the
+        // request goes out on: a handle belongs to whoever created it, and the
+        // application cache is shared by every credential the app uses.
+        $key = CachedContentScope::key(
+            'vertex',
+            $this->client,
+            $this->cacheBaseUrl(),
+            $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR),
+        );
 
         $name = Cache::remember(
-            'prism:vertex:cached-content:'.$digest,
+            $key,
             max(1, $ttl - 60),
             fn (): string => $this->createCachedContent($prefix, $model, $ttl),
         );
