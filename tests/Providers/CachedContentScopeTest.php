@@ -912,7 +912,7 @@ it('derives no key for a client of another class, recorded or not', function ():
 
     expect(CachedContentScope::key('gemini', $subclass, 'https://gemini.example.test/v1beta/models', 'content'))->toBeNull()
         ->and(CachedContentScope::key('gemini', CachedContentScope::baseline(new class extends PendingRequest {}), 'https://gemini.example.test/v1beta/models', 'content'))->toBeNull()
-        ->and(CachedContentScope::key('gemini', CachedContentScope::baseline(new PendingRequest), 'https://gemini.example.test/v1beta/models', 'content'))->toBeString();
+        ->and(CachedContentScope::key('gemini', CachedContentScope::baseline(new PendingRequest)->baseUrl('https://gemini.example.test/v1beta/models'), 'https://gemini.example.test/v1beta/models', 'content'))->toBeString();
 });
 
 it('derives no resource from a client Prism did not build', function (): void {
@@ -1107,4 +1107,105 @@ it('derives no key for a client built while global middleware was registered, on
 
     expect(Http::getGlobalMiddleware())->toBe([])
         ->and(CachedContentScope::key('gemini', $client, 'https://generativelanguage.googleapis.com/v1beta/models', 'content'))->toBeNull();
+});
+
+it('never stores a resource under a key whose credential a retry callback swapped during the create', function (): void {
+    $refusedOnce = false;
+    $created = 0;
+    Http::fake(function (ClientRequest $request) use (&$refusedOnce, &$created) {
+        if (str_contains($request->url(), 'cachedContents')) {
+            if ($request->header('x-goog-api-key') === ['key-a'] && ! $refusedOnce) {
+                $refusedOnce = true;
+
+                return Http::response(['error' => ['code' => 403]], 403);
+            }
+            $created++;
+
+            return Http::response(['name' => 'cachedContents/owned-by-'.$request->header('x-goog-api-key')[0].'-'.$created]);
+        }
+
+        return Http::response(scopeGenerationResponse());
+    });
+
+    // A key pool: on a refusal, retry with the next key.
+    Prism::text()->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => 'key-a'])
+        ->withClientRetry(2, 0, fn ($exception, $client): bool => (bool) $client->replaceHeaders(['x-goog-api-key' => 'key-b']))
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true])
+        ->asText();
+
+    // A later, ordinary call with key-a.
+    Prism::text()->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => 'key-a'])
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true])
+        ->asText();
+
+    $wire = scopeWire();
+
+    expect(array_column($wire['generations'], 'credential'))->toBe(['key-b', 'key-a'])
+        ->and(array_column($wire['generations'], 'references'))->toBe(['cachedContents/owned-by-key-b-1', 'cachedContents/owned-by-key-a-2']);
+    expectEveryReferenceIsOwn(['creates' => array_values(array_filter($wire['creates'], fn (array $create): bool => $create['name'] !== '')), 'generations' => $wire['generations']]);
+});
+
+/** A Gemini subclass that sends each tenant through its own gateway, which adds the credential. */
+class GatewayGemini extends Gemini
+{
+    public static string $tenant = '';
+
+    protected function client(array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    {
+        return parent::client($options, $retry, $baseUrl)->baseUrl('https://gateway-'.self::$tenant.'.example.test/v1beta/models');
+    }
+}
+
+it('derives no resource when the client sends somewhere other than the scoped endpoint', function (): void {
+    fakeScopedProvider();
+    app(PrismManager::class)->extend('gateway-gemini', fn ($app, array $config): GatewayGemini => new GatewayGemini('', 'https://generativelanguage.googleapis.com/v1beta/models'), replace: true);
+
+    foreach (['x', 'y'] as $tenant) {
+        GatewayGemini::$tenant = $tenant;
+        Prism::text()->using('gateway-gemini', 'gemini-2.0-flash')
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->asText();
+    }
+
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toBe([])
+        ->and(array_column($wire['generations'], 'references'))->toBe([null, null])
+        ->and(array_column($wire['generations'], 'url'))->each->toStartWith('https://gateway-');
+});
+
+it('never stores a Vertex resource under a key whose token a retry callback swapped during the create', function (): void {
+    $refusedOnce = false;
+    $created = 0;
+    Http::fake(function (ClientRequest $request) use (&$refusedOnce, &$created) {
+        if (str_contains($request->url(), 'cachedContents')) {
+            if ($request->header('Authorization') === ['Bearer token-a'] && ! $refusedOnce) {
+                $refusedOnce = true;
+
+                return Http::response(['error' => ['code' => 403]], 403);
+            }
+            $created++;
+
+            return Http::response(['name' => 'cachedContents/owned-by-'.substr((string) $request->header('Authorization')[0], 7).'-'.$created]);
+        }
+
+        return Http::response(scopeGenerationResponse());
+    });
+    $config = ['project_id' => 'project', 'region' => 'us-central1', 'access_token' => 'token-a'];
+
+    Prism::text()->using(Provider::Vertex, 'gemini-2.0-flash', $config)
+        ->withClientRetry(2, 0, fn ($exception, $client): bool => (bool) $client->withToken('token-b'))
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true])
+        ->asText();
+
+    scopeVertexTurn($config);
+
+    $wire = scopeWire();
+
+    expect(array_column($wire['generations'], 'credential'))->toBe(['Bearer token-b', 'Bearer token-a'])
+        ->and(array_column($wire['generations'], 'references'))->toBe(['cachedContents/owned-by-token-b-1', 'cachedContents/owned-by-token-a-2']);
 });

@@ -237,12 +237,15 @@ Use `cachedContentName` to reference an existing resource. Alternatively, mark a
 Prism derives no resource when it cannot see the whole credential:
 
 - The client carries an option it cannot compare, such as a cookie jar, a custom handler or a callback.
-- Global HTTP middleware is registered.
+- Global HTTP middleware is registered. Some monitoring and tracing packages register it, so with one installed no resource is created.
 - The `Http` facade resolves to a factory other than Laravel's own `Illuminate\Http\Client\Factory` (for example a subclass bound in the container).
 - Code such as a provider subclass changed the client after Prism built it: added, removed or replaced middleware or a `beforeSending` callback, set a Guzzle client or handler, or set URL template parameters.
 - The client is not one Prism built, or not a plain `PendingRequest`.
+- The client sends to a base URL other than the provider's own, for example a subclass routing through a gateway.
 
 Pass a credential as provider config or a client option instead. With a service account or Application Default Credentials, the credential is the account's key, so the resource is reused across the tokens Prism mints from it, and a rotated key creates a new resource. If a provider subclass sends a token other than the one Prism minted, the credential is that token instead. With an `access_token` you supply, the credential is that token: when you replace it, the next request creates a new resource.
+
+A resource is stored for reuse only if the client still has the credential and endpoint it had when Prism began creating the resource. If a `withClientRetry()` callback changes them during the create (a key pool switching keys, for example), that request still uses the new resource, but it is not stored.
 
 For Google Search on text and structured requests, use `withProviderTools([new ProviderTool('google_search')])` with `Prism\Prism\ValueObjects\ProviderTool`. `searchGrounding => true` is a streaming shortcut only when no provider tools were supplied. Check model support for search and custom-tool combinations.
 

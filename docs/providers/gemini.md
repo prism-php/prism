@@ -361,12 +361,15 @@ For text, structured and streaming requests, `cachedContentName` references an e
 Prism derives no resource when it cannot see the whole credential:
 
 - The client carries an option it cannot compare, such as a cookie jar, a custom handler or a callback.
-- Global HTTP middleware is registered.
+- Global HTTP middleware is registered. Some monitoring and tracing packages register it, so with one installed no resource is created.
 - The `Http` facade resolves to a factory other than Laravel's own `Illuminate\Http\Client\Factory` (for example a subclass bound in the container).
 - Code such as a provider subclass changed the client after Prism built it: added, removed or replaced middleware or a `beforeSending` callback, set a Guzzle client or handler, or set URL template parameters.
 - The client is not one Prism built, or not a plain `PendingRequest`.
+- The client sends to a base URL other than the provider's own, for example a subclass routing through a gateway.
 
 Pass a credential as provider config or a client option instead.
+
+A resource is stored for reuse only if the client still has the credential and endpoint it had when Prism began creating the resource. If a `withClientRetry()` callback changes them during the create (a key pool switching keys, for example), that request still uses the new resource, but it is not stored.
 
 Prism supports Gemini prompt caching, though due to Gemini requiring you first upload the cached content, it works a little differently to other providers.
 

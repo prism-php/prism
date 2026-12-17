@@ -157,6 +157,13 @@ class CachedContentScope
             return null;
         }
 
+        // The handle is scoped by the endpoint it is created on; a client that
+        // sends somewhere else (a subclass, or a retry callback that moved it)
+        // would reference it from there.
+        if (! static::sendsTo($client, $baseUrl)) {
+            return null;
+        }
+
         $material = static::credentialMaterial($client, $minted);
 
         if ($material === null) {
@@ -179,6 +186,17 @@ class CachedContentScope
         return 'prism:'.$provider.':cached-content:'.(is_string($secret) && $secret !== ''
             ? hash_hmac('sha256', $scope, $secret)
             : hash('sha256', $scope));
+    }
+
+    protected static function sendsTo(PendingRequest $client, string $baseUrl): bool
+    {
+        try {
+            $clientBase = (new ReflectionProperty(PendingRequest::class, 'baseUrl'))->getValue($client);
+        } catch (ReflectionException) {
+            return false;
+        }
+
+        return is_string($clientBase) && rtrim($clientBase, '/') === rtrim($baseUrl, '/');
     }
 
     protected static function factoryIsPlain(): bool

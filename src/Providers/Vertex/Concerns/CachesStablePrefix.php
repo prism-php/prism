@@ -55,24 +55,28 @@ trait CachesStablePrefix
         // Scoped by the credential and the project/location endpoint the
         // request goes out on: a handle belongs to whoever created it, and the
         // application cache is shared by every credential the app uses.
-        $key = CachedContentScope::key(
-            'vertex',
-            $this->client,
-            $this->cacheBaseUrl(),
-            $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR),
-            $this->cacheMintedCredential(),
-        );
+        $content = $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR);
+        $scope = fn (): ?string => CachedContentScope::key('vertex', $this->client, $this->cacheBaseUrl(), $content, $this->cacheMintedCredential());
+        $key = $scope();
 
         // A client the scope cannot read gets no derived resource at all.
         if ($key === null) {
             return [$messages, null];
         }
 
-        $name = Cache::remember(
-            $key,
-            max(1, $ttl - 60),
-            fn (): string => $this->createCachedContent($prefix, $model, $ttl),
-        );
+        $name = Cache::get($key);
+
+        if (is_string($name) && $name !== '') {
+            return [$rest, $name];
+        }
+
+        $name = $this->createCachedContent($prefix, $model, $ttl);
+
+        // Stored only if the client still keys the same way: a retry callback
+        // may have changed the credential or endpoint during the create.
+        if ($name !== '' && $scope() === $key) {
+            Cache::put($key, $name, max(1, $ttl - 60));
+        }
 
         return [$rest, $name === '' ? null : $name];
     }

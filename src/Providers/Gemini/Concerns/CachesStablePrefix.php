@@ -70,27 +70,34 @@ trait CachesStablePrefix
         // Scoped by the credential and endpoint the request goes out on, not
         // only by content: a handle belongs to whoever created it, and the
         // application cache is shared by every credential the app uses.
-        $key = CachedContentScope::key(
-            'gemini',
-            $this->client,
-            // The handler's own base URL, never the configured fallback: a
-            // handler built without one derives nothing rather than guess.
-            $this->cacheBaseUrl(),
-            $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR),
-        );
+        $content = $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR);
+        // The handler's own base URL, never the configured fallback: a
+        // handler built without one derives nothing rather than guess.
+        $scope = fn (): ?string => CachedContentScope::key('gemini', $this->client, $this->cacheBaseUrl(), $content);
+        $key = $scope();
 
         // A client the scope cannot read gets no derived resource at all.
         if ($key === null) {
             return [$messages, null];
         }
 
-        $name = Cache::remember(
-            $key,
+        $name = Cache::get($key);
+
+        if (is_string($name) && $name !== '') {
+            return [$rest, $name];
+        }
+
+        $name = $this->createCachedContent($prefix, $model, $ttl);
+
+        // Stored only if the client still keys the same way: a retry callback
+        // may have changed the credential or endpoint during the create, and
+        // then the resource belongs to that one, not to this key. It is still
+        // used for this request, which went out on the same client.
+        if ($name !== '' && $scope() === $key) {
             // Expire the key slightly BEFORE the resource, so a name is never
             // handed out for something the provider has already dropped.
-            max(1, $ttl - 60),
-            fn (): string => $this->createCachedContent($prefix, $model, $ttl),
-        );
+            Cache::put($key, $name, max(1, $ttl - 60));
+        }
 
         return [$rest, $name === '' ? null : $name];
     }
