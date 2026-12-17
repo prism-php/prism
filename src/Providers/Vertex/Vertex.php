@@ -29,6 +29,29 @@ class Vertex extends Provider
 {
     use InitializesClient;
 
+    /**
+     * The one-way identity of the credential the last token was minted from,
+     * or null when the caller supplied the token. Derived at the mint from the
+     * same parsed credential, so the key material itself is never kept.
+     */
+    protected ?string $mintedIdentity = null;
+
+    /**
+     * A digest of the token minted beside $mintedIdentity. The identity scopes
+     * a request only when the token it sends is this one: a subclass that
+     * returns another token is scoped by that token instead.
+     */
+    protected ?string $mintedTokenDigest = null;
+
+    /**
+     * The authorization header client() set from a token this provider
+     * minted, and that credential's identity, for the client it built last.
+     * Read back at once by the caller; null otherwise.
+     *
+     * @var array{header: string, identity: string}|null
+     */
+    protected ?array $clientMintedCredential = null;
+
     public function __construct(
         public readonly string $projectId,
         public readonly string $region,
@@ -45,10 +68,13 @@ class Vertex extends Provider
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
+
         $handler = new Text(
-            $this->client($request->clientOptions(), $request->clientRetry()),
+            $client,
             $request->model(),
             $this->buildBaseUrl(),
+            $minted,
         );
 
         return $handler->handle($request);
@@ -57,10 +83,13 @@ class Vertex extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
+
         $handler = new Structured(
-            $this->client($request->clientOptions(), $request->clientRetry()),
+            $client,
             $request->model(),
             $this->buildBaseUrl(),
+            $minted,
         );
 
         return $handler->handle($request);
@@ -80,10 +109,13 @@ class Vertex extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
+
         $handler = new Stream(
-            $this->client($request->clientOptions(), $request->clientRetry()),
+            $client,
             $request->model(),
             $this->buildBaseUrl(),
+            $minted,
         );
 
         return $handler->handle($request);
@@ -117,13 +149,95 @@ class Vertex extends Provider
      */
     protected function client(array $options = [], array $retry = []): PendingRequest
     {
-        $accessToken = $this->resolveAccessToken();
+        [$client, $this->clientMintedCredential] = $this->clientWithMintedCredential($options, $retry);
 
-        return $this->baseClient()
-            ->withToken($accessToken)
+        return $client;
+    }
+
+    /**
+     * The client from client(), so a subclass's client is the one every
+     * request goes out on, and the minted credential client() recorded for
+     * it. A client built without it (a subclass that does not call
+     * parent::client()) has none, and is scoped by the header it sends.
+     *
+     * @param  array<string, mixed>  $options
+     * @param  array<mixed>  $retry
+     * @return array{0: PendingRequest, 1: array{header: string, identity: string}|null}
+     */
+    protected function clientAndMintedCredential(array $options = [], array $retry = []): array
+    {
+        $this->clientMintedCredential = null;
+
+        try {
+            $client = $this->client($options, $retry);
+
+            return [$client, $this->clientMintedCredential];
+        } finally {
+            $this->clientMintedCredential = null;
+        }
+    }
+
+    /**
+     * The client, and -- when this provider minted the token from a long-lived
+     * credential -- the header it set and that credential's stable identity,
+     * so a cached-content handle is scoped by the credential rather than by a
+     * token that changes on every request.
+     *
+     * @param  array<string, mixed>  $options
+     * @param  array<mixed>  $retry
+     * @return array{0: PendingRequest, 1: array{header: string, identity: string}|null}
+     */
+    protected function clientWithMintedCredential(array $options = [], array $retry = []): array
+    {
+        $accessToken = $this->resolveAccessToken();
+        // The identity stands for the credential only when the token sent is
+        // the one minted from it; any other token is scoped by its own value.
+        $identity = $this->mintedTokenDigest !== null && hash_equals($this->mintedTokenDigest, hash('sha256', $accessToken))
+            ? $this->mintedIdentity
+            : null;
+        // Kept no longer than this one derivation needs them. A failed mint
+        // never sets them (see the mint sites).
+        $this->mintedIdentity = null;
+        $this->mintedTokenDigest = null;
+
+        $minted = $this->baseClient()->withToken($accessToken);
+        // The header exactly as the client set it, before per-call options.
+        $header = $minted->getOptions()['headers']['Authorization'] ?? null;
+
+        $client = $minted
             ->withOptions($options)
             ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($this->buildBaseUrl());
+
+        return [$client, $identity === null || ! is_string($header) ? null : ['header' => $header, 'identity' => $identity]];
+    }
+
+    /**
+     * A stable, one-way identity for the long-lived credential a token was
+     * minted from: the service account (email, key id and a digest of the key)
+     * or the authorized user (client id and a digest of the refresh token).
+     * Null when the caller supplied the access token, which is then its own
+     * identity. Only ever hashed into a cache key; never logged or sent.
+     *
+     * @param  array<string, mixed>|null  $credentials
+     */
+    protected function mintedCredentialIdentity(?array $credentials): ?string
+    {
+        if ($credentials === null) {
+            return null;
+        }
+
+        if (is_string($credentials['client_email'] ?? null) && is_string($credentials['private_key'] ?? null)) {
+            $keyId = is_string($credentials['private_key_id'] ?? null) ? $credentials['private_key_id'] : '';
+
+            return 'service_account:'.$credentials['client_email'].'|'.$keyId.'|'.hash('sha256', $credentials['private_key']);
+        }
+
+        if (is_string($credentials['client_id'] ?? null) && is_string($credentials['refresh_token'] ?? null)) {
+            return 'authorized_user:'.$credentials['client_id'].'|'.hash('sha256', $credentials['refresh_token']);
+        }
+
+        return null;
     }
 
     protected function buildBaseUrl(): string
@@ -153,8 +267,20 @@ class Vertex extends Provider
         );
     }
 
+    /**
+     * @param  array<string, mixed>  $credentials
+     */
+    protected function recordMint(array $credentials, #[\SensitiveParameter] string $token): void
+    {
+        $this->mintedIdentity = $this->mintedCredentialIdentity($credentials);
+        $this->mintedTokenDigest = hash('sha256', $token);
+    }
+
     protected function resolveAccessToken(): string
     {
+        $this->mintedIdentity = null;
+        $this->mintedTokenDigest = null;
+
         if ($this->accessToken !== null && $this->accessToken !== '') {
             return $this->accessToken;
         }
@@ -186,7 +312,11 @@ class Vertex extends Provider
             throw new PrismException('Invalid Vertex AI service account credentials file');
         }
 
-        return $this->generateJwtToken($credentials);
+        $token = $this->generateJwtToken($credentials);
+        // Recorded only once a token exists: a failed mint leaves nothing behind.
+        $this->recordMint($credentials, $token);
+
+        return $token;
     }
 
     /**
@@ -245,7 +375,10 @@ class Vertex extends Provider
             $credentials = $contents === false ? null : json_decode($contents, true);
 
             if (isset($credentials['type']) && $credentials['type'] === 'authorized_user') {
-                return $this->refreshAccessToken($credentials);
+                $token = $this->refreshAccessToken($credentials);
+                $this->recordMint($credentials, $token);
+
+                return $token;
             }
         }
 

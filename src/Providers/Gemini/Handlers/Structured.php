@@ -43,8 +43,11 @@ class Structured
 
     protected ResponseBuilder $responseBuilder;
 
-    public function __construct(protected PendingRequest $client)
-    {
+    public function __construct(
+        protected PendingRequest $client,
+        /** The provider's base URL: the endpoint a cached resource is created on and scoped to. */
+        protected string $baseUrl = '',
+    ) {
         $this->responseBuilder = new ResponseBuilder;
     }
 
@@ -341,5 +344,10 @@ class Structured
         }
 
         return false;
+    }
+
+    protected function cacheBaseUrl(): string
+    {
+        return $this->baseUrl;
     }
 }

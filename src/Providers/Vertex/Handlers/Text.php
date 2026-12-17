@@ -42,6 +42,8 @@ class Text
         protected string $model,
         /** The provider's base URL: it knows the project and region a cached resource hangs off. */
         protected string $baseUrl = '',
+        /** @var array{header: string, identity: string}|null The authorization value the provider minted, and the stable identity it was minted from. */
+        #[\SensitiveParameter] protected ?array $mintedCredential = null,
     ) {
         $this->responseBuilder = new ResponseBuilder;
     }
@@ -271,5 +273,15 @@ class Text
     protected function cacheBaseUrl(): string
     {
         return $this->baseUrl;
+    }
+
+    /**
+     * Never false here: the handler is told how its token was obtained.
+     *
+     * @return array{header: string, identity: string}|false|null
+     */
+    protected function cacheMintedCredential(): array|false|null
+    {
+        return $this->mintedCredential;
     }
 }

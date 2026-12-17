@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Prism\Prism\Streaming;
 
 use Closure;
+use Illuminate\Http\Client\PendingRequest;
 use LogicException;
+use Prism\Prism\Exceptions\PrismCachedContentRefusedException;
 use Prism\Prism\Exceptions\PrismInvalidStreamDeadlineException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Support\CachedContentScope;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
@@ -171,13 +174,28 @@ class StreamDeadline
         $when = $retry[2] ?? null;
 
         $retry[1] ??= 0;
-        $retry[2] = static function (mixed $exception, mixed ...$context) use ($when): bool {
+        $predicate = static function (mixed $exception, mixed ...$context) use ($when): bool {
             if (self::isFinal($exception)) {
                 return false;
             }
 
-            return ! is_callable($when) || (bool) $when($exception, ...$context);
+            if (! is_callable($when)) {
+                return true;
+            }
+
+            // The caller's callback is handed the live client, so from here
+            // on no cached resource created on it is stored.
+            foreach ($context as $client) {
+                if ($client instanceof PendingRequest) {
+                    CachedContentScope::exposed($client);
+                }
+            }
+
+            return (bool) $when($exception, ...$context);
         };
+        // Without a caller predicate this one runs no caller code, so a
+        // cached-content scope may still derive a key for the client.
+        $retry[2] = is_callable($when) ? $predicate : CachedContentScope::ownRetryPredicate($predicate);
         $retry[3] ??= true;
         ksort($retry);
 
@@ -189,7 +207,8 @@ class StreamDeadline
     {
         for ($failure = $exception; $failure instanceof Throwable; $failure = $failure->getPrevious()) {
             if ($failure instanceof PrismStreamDeadlineExceededException
-                || $failure instanceof PrismInvalidStreamDeadlineException) {
+                || $failure instanceof PrismInvalidStreamDeadlineException
+                || $failure instanceof PrismCachedContentRefusedException) {
                 return true;
             }
         }
