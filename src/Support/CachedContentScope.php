@@ -344,7 +344,9 @@ class CachedContentScope
 
             $sentValue = $options[$name] ?? null;
 
-            if ($name === 'cookies' && $sentValue instanceof CookieJar && $sentValue->count() === 0) {
+            // Exactly Guzzle's own jar, empty: a subclass can add a cookie as
+            // the request goes out whatever it counts.
+            if ($name === 'cookies' && $sentValue instanceof CookieJar && $sentValue::class === CookieJar::class && $sentValue->count() === 0) {
                 continue;
             }
 

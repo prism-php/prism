@@ -34,6 +34,7 @@ use Prism\Prism\Text\Response;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Psr\Http\Message\RequestInterface;
 use ReflectionMethod;
 use ReflectionProperty;
 
@@ -1495,6 +1496,20 @@ function perCallTurns(array $perCall, array $clientOptions = [], bool $send = tr
     return referencedNames();
 }
 
+/** Counts no cookies, and adds one to every request it is asked about. */
+class CountsNoCookiesJar extends CookieJar
+{
+    public function count(): int
+    {
+        return 0;
+    }
+
+    public function withCookieHeader(RequestInterface $request): RequestInterface
+    {
+        return $request->withHeader('Cookie', 'session=tenant-b');
+    }
+}
+
 it('stores nothing when the create carries a credential the client does not hold', function (array $perCall, array $clientOptions): void {
     $names = perCallTurns($perCall, $clientOptions);
 
@@ -1506,6 +1521,8 @@ it('stores nothing when the create carries a credential the client does not hold
     'a query parameter' => [['query' => ['key' => 'key-b']], []],
     'a transport option the client does not set' => [['cert' => 'tenant-b.pem'], []],
     'a transport option the client sets otherwise' => [['cert' => 'tenant-b.pem'], ['cert' => 'tenant-a.pem']],
+    'a cookie jar holding a cookie' => [['cookies' => CookieJar::fromArray(['session' => 'tenant-b'], 'generativelanguage.googleapis.com')], []],
+    'a cookie jar subclass that counts none but sends one' => [['cookies' => new CountsNoCookiesJar], []],
 ]);
 
 it('stores the create when its per-call options carry no credential', function (): void {

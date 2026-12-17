@@ -7,6 +7,7 @@
         "Laravel\\Mcp\\Support\\ValidationMessages",
         "PHPUnit\\Framework\\Assert",
         "curl_version",
+        "GuzzleHttp\\Cookie\\CookieJar",
         "GuzzleHttp\\Handler\\CurlHandler"
     ]
 }
