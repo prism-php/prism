@@ -120,7 +120,13 @@ class CachedContentScope
     /** @var WeakMap<PendingRequest, array{middleware: list<mixed>, beforeSending: list<mixed>, responseHooks: list<mixed>}>|null */
     protected static ?WeakMap $baselines = null;
 
-    /** @var WeakMap<PendingRequest, CachedContentSends>|null */
+    /**
+     * Held weakly: the client's own middleware keeps its watcher alive, and
+     * a watcher holds the guards that refer back to the client, so a strong
+     * value here would keep the client alive through its own entry.
+     *
+     * @var WeakMap<PendingRequest, WeakReference<CachedContentSends>>|null
+     */
     protected static ?WeakMap $sends = null;
 
     /** @var WeakMap<PendingRequest, true>|null clients a caller's retry callback has been handed */
@@ -158,12 +164,12 @@ class CachedContentScope
 
             if ($sends instanceof CachedContentSends) {
                 if (! static::$sends instanceof WeakMap) {
-                    /** @var WeakMap<PendingRequest, CachedContentSends> $watch */
+                    /** @var WeakMap<PendingRequest, WeakReference<CachedContentSends>> $watch */
                     $watch = new WeakMap;
                     static::$sends = $watch;
                 }
 
-                static::$sends[$client] = $sends;
+                static::$sends[$client] = WeakReference::create($sends);
             }
         }
 
@@ -227,7 +233,7 @@ class CachedContentScope
      */
     public static function createFor(PendingRequest $client, Closure $scope, string $key, Closure $create): array
     {
-        $sends = static::$sends instanceof WeakMap ? (static::$sends[$client] ?? null) : null;
+        $sends = static::sendsFor($client);
 
         if (! $sends instanceof CachedContentSends) {
             return [$create(), false, false];
@@ -259,7 +265,7 @@ class CachedContentScope
      */
     public static function guard(PendingRequest $client, string $name, Closure $scope, string $key): bool
     {
-        $sends = static::$sends instanceof WeakMap ? (static::$sends[$client] ?? null) : null;
+        $sends = static::sendsFor($client);
 
         if (! $sends instanceof CachedContentSends) {
             return false;
@@ -346,6 +352,13 @@ class CachedContentScope
         return 'prism:'.$provider.':cached-content:'.(is_string($secret) && $secret !== ''
             ? hash_hmac('sha256', $scope, $secret)
             : hash('sha256', $scope));
+    }
+
+    protected static function sendsFor(PendingRequest $client): ?CachedContentSends
+    {
+        $held = static::$sends instanceof WeakMap ? (static::$sends[$client] ?? null) : null;
+
+        return $held?->get();
     }
 
     /**

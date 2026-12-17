@@ -366,7 +366,8 @@ Prism derives no resource when it cannot see the whole credential:
 - Code such as a provider subclass changed the client after Prism built it: added, removed or replaced middleware, a `beforeSending` callback or a response hook (`afterResponse()`, `throw()` or `throwIf()`), set a Guzzle client or handler, or set URL template parameters.
 - A header carries more than one value, or is set under two spellings of its name.
 - The client is not one Prism built, or not a plain `PendingRequest`.
-- The client sends to a base URL other than the provider's own, for example a subclass routing through a gateway.
+- The client sends to a base URL other than the provider's own, for example a subclass routing through a gateway or a private endpoint.
+- A handler is constructed without the provider's base URL, or a class of your own uses the caching trait without implementing `cacheBaseUrl()`.
 - The client sets the `auth` client option, with any value. The transport applies it outside the headers Prism compares, so a resource created with it could never be confirmed and reused. Pass the credential as a header instead.
 - The request has a `withClientRetry()` callback (its third argument). The callback is handed the live client and can change its credential before a retry, so Prism neither references a stored resource for that request nor stores a new one. `withClientRetry()` without a callback keeps caching.
 

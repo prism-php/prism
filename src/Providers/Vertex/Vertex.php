@@ -43,6 +43,15 @@ class Vertex extends Provider
      */
     protected ?string $mintedTokenDigest = null;
 
+    /**
+     * The authorization header client() set from a token this provider
+     * minted, and that credential's identity, for the client it built last.
+     * Read back at once by the caller; null otherwise.
+     *
+     * @var array{header: string, identity: string}|null
+     */
+    protected ?array $clientMintedCredential = null;
+
     public function __construct(
         public readonly string $projectId,
         public readonly string $region,
@@ -59,7 +68,7 @@ class Vertex extends Provider
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
-        [$client, $minted] = $this->clientWithMintedCredential($request->clientOptions(), $request->clientRetry());
+        [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
 
         $handler = new Text(
             $client,
@@ -74,7 +83,7 @@ class Vertex extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
-        [$client, $minted] = $this->clientWithMintedCredential($request->clientOptions(), $request->clientRetry());
+        [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
 
         $handler = new Structured(
             $client,
@@ -100,7 +109,7 @@ class Vertex extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
-        [$client, $minted] = $this->clientWithMintedCredential($request->clientOptions(), $request->clientRetry());
+        [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
 
         $handler = new Stream(
             $client,
@@ -140,7 +149,32 @@ class Vertex extends Provider
      */
     protected function client(array $options = [], array $retry = []): PendingRequest
     {
-        return $this->clientWithMintedCredential($options, $retry)[0];
+        [$client, $this->clientMintedCredential] = $this->clientWithMintedCredential($options, $retry);
+
+        return $client;
+    }
+
+    /**
+     * The client from client(), so a subclass's client is the one every
+     * request goes out on, and the minted credential client() recorded for
+     * it. A client built without it (a subclass that does not call
+     * parent::client()) has none, and is scoped by the header it sends.
+     *
+     * @param  array<string, mixed>  $options
+     * @param  array<mixed>  $retry
+     * @return array{0: PendingRequest, 1: array{header: string, identity: string}|null}
+     */
+    protected function clientAndMintedCredential(array $options = [], array $retry = []): array
+    {
+        $this->clientMintedCredential = null;
+
+        try {
+            $client = $this->client($options, $retry);
+
+            return [$client, $this->clientMintedCredential];
+        } finally {
+            $this->clientMintedCredential = null;
+        }
     }
 
     /**

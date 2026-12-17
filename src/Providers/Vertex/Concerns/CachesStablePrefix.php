@@ -55,8 +55,15 @@ trait CachesStablePrefix
         // Scoped by the credential and the project/location endpoint the
         // request goes out on: a handle belongs to whoever created it, and the
         // application cache is shared by every credential the app uses.
+        $minted = $this->cacheMintedCredential();
+
+        // A class that does not say how its token was obtained derives nothing.
+        if ($minted === false) {
+            return [$messages, null];
+        }
+
         $content = $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR);
-        $scope = fn (): ?string => CachedContentScope::key('vertex', $this->client, $this->cacheBaseUrl(), $content, $this->cacheMintedCredential());
+        $scope = fn (): ?string => CachedContentScope::key('vertex', $this->client, $this->cacheBaseUrl(), $content, $minted);
         $key = $scope();
 
         // A client the scope cannot read, or whose retry callback could send
@@ -153,9 +160,13 @@ trait CachesStablePrefix
     /**
      * The authorization value the provider minted for this request, and the
      * stable identity of the credential it was minted from; null when the
-     * caller supplied the token.
+     * caller supplied the token. False, the default, when the class does not
+     * say, in which case no resource is derived.
      *
-     * @return array{header: string, identity: string}|null
+     * @return array{header: string, identity: string}|false|null
      */
-    abstract protected function cacheMintedCredential(): ?array;
+    protected function cacheMintedCredential(): array|false|null
+    {
+        return false;
+    }
 }

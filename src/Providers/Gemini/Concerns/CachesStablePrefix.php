@@ -167,8 +167,14 @@ trait CachesStablePrefix
             : (string) config('prism.providers.gemini.url', 'https://generativelanguage.googleapis.com/v1beta/models');
     }
 
-    /** The provider's base URL, as given to the handler ('' when unknown). */
-    abstract protected function cacheBaseUrl(): string;
+    /**
+     * The provider's base URL, as given to the handler ('' when unknown). A
+     * class that does not say derives no resource.
+     */
+    protected function cacheBaseUrl(): string
+    {
+        return '';
+    }
 
     /**
      * @param  array<int, Message>  $prefix

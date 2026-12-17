@@ -1974,3 +1974,126 @@ it('derives no key for a header with more than one value', function (array $head
     'another header' => [['x-goog-api-key' => 'key-a', 'x-goog-user-project' => ['proj-1', 'proj-2']]],
     'two spellings of one header' => [['x-goog-api-key' => 'key-a', 'X-Goog-Api-Key' => 'key-b']],
 ]);
+
+/*
+|--------------------------------------------------------------------------
+| Vertex requests go through the provider's client() extension point
+|--------------------------------------------------------------------------
+*/
+
+/** Sends through a private endpoint with an audit header, as a deployment might. */
+class PrivateEndpointVertex extends Vertex
+{
+    public static bool $rotateOnRetry = false;
+
+    protected function client(array $options = [], array $retry = []): PendingRequest
+    {
+        $client = parent::client($options, $retry)->withHeaders(['X-Audit-Tenant' => 'tenant-a']);
+
+        if (self::$rotateOnRetry) {
+            // A retry delay closure that moves the client to another token.
+            return $client->retry(2, function (int $attempt, mixed $exception) use ($client): int {
+                $client->withToken('token-b');
+
+                return 0;
+            });
+        }
+
+        return $client->baseUrl('https://vertex.private.example.test/v1/projects/project/locations/us-central1/publishers/google/models');
+    }
+}
+
+function usePrivateEndpointVertex(): array
+{
+    app(PrismManager::class)->extend('private-vertex', fn ($app, array $config): PrivateEndpointVertex => new PrivateEndpointVertex('project', 'us-central1', 'token-a'), replace: true);
+
+    return ['project_id' => 'project', 'region' => 'us-central1', 'access_token' => 'token-a'];
+}
+
+it('sends every Vertex request through the client a provider subclass builds', function (string $entry): void {
+    PrivateEndpointVertex::$rotateOnRetry = false;
+    fakeScopedProvider();
+    $config = usePrivateEndpointVertex();
+
+    $pending = match ($entry) {
+        'structured' => Prism::structured()->withSchema(new ObjectSchema('result', 'The result', [new StringSchema('answer', 'The answer')], ['answer'])),
+        default => Prism::text(),
+    };
+    $pending = $pending->using('private-vertex', 'gemini-2.0-flash', $config)
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true]);
+
+    match ($entry) {
+        'structured' => $pending->asStructured(),
+        'stream' => iterator_to_array($pending->asStream(), false),
+        default => $pending->asText(),
+    };
+
+    $sent = Http::recorded()->map(fn (array $pair): array => [
+        'host' => parse_url((string) $pair[0]->url(), PHP_URL_HOST),
+        'audit' => $pair[0]->header('X-Audit-Tenant'),
+    ])->all();
+
+    // The subclass's endpoint differs from the scoped one, so nothing is
+    // derived, and the generation goes out where the subclass sends it.
+    expect($sent)->toBe([['host' => 'vertex.private.example.test', 'audit' => ['tenant-a']]]);
+})->with(['text', 'structured', 'stream']);
+
+it('still refuses a stored Vertex handle after a subclass client moves to another token', function (): void {
+    $armed = false;
+    fakeRefusingGeneration($armed, 'Bearer token-a', fn (ClientRequest $request): string => $request->header('Authorization')[0] ?? 'none');
+    $config = usePrivateEndpointVertex();
+    PrivateEndpointVertex::$rotateOnRetry = true;
+
+    // An ordinary call through the subclass stores token-a's handle.
+    $send = function () use ($config): ?\Throwable {
+        try {
+            Prism::text()->using('private-vertex', 'gemini-2.0-flash', $config)
+                ->withMessages(scopeHintedMessages())
+                ->withProviderOptions(['cacheStablePrefix' => true])
+                ->asText();
+        } catch (\Throwable $e) {
+            return $e;
+        }
+
+        return null;
+    };
+    $send();
+
+    // The next generation is refused once and the subclass moves to token-b.
+    $armed = true;
+    $failure = $send();
+    PrivateEndpointVertex::$rotateOnRetry = false;
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toHaveCount(1)
+        ->and($failure)->toBeInstanceOf(PrismCachedContentRefusedException::class);
+    expectNoForeignReference($wire);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Guarded clients are released
+|--------------------------------------------------------------------------
+*/
+
+it('keeps no client alive after many guarded requests', function (): void {
+    $count = fn (string $name): int => count((new ReflectionProperty(CachedContentScope::class, $name))->getValue() ?? []);
+    // Clients an earlier test still holds on purpose are not this test's.
+    gc_collect_cycles();
+    $before = ['sends' => $count('sends'), 'baselines' => $count('baselines')];
+
+    fakeScopedProvider();
+
+    for ($turn = 0; $turn < 1000; $turn++) {
+        scopeSend(Provider::Gemini, ['api_key' => 'shared-key'], 'text');
+    }
+
+    // One create, then 999 requests that each carried the guarded handle.
+    expect(scopeWire()['creates'])->toHaveCount(1);
+
+    Http::fake();
+    gc_collect_cycles();
+
+    expect(['sends' => $count('sends'), 'baselines' => $count('baselines')])->toBe($before);
+});

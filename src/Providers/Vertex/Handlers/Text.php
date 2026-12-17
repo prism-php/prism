@@ -276,9 +276,11 @@ class Text
     }
 
     /**
-     * @return array{header: string, identity: string}|null
+     * Never false here: the handler is told how its token was obtained.
+     *
+     * @return array{header: string, identity: string}|false|null
      */
-    protected function cacheMintedCredential(): ?array
+    protected function cacheMintedCredential(): array|false|null
     {
         return $this->mintedCredential;
     }
