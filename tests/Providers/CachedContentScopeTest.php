@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Providers;
 
+use Closure;
 use Exception;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Cookie\CookieJar;
 use GuzzleHttp\Handler\CurlHandler;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Http\Client\Events\RequestSending;
+use Illuminate\Http\Client\Events\ResponseReceived;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Request as ClientRequest;
@@ -25,6 +29,8 @@ use Prism\Prism\Providers\Vertex\Vertex;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Support\CachedContentScope;
+use Prism\Prism\Text\Request;
+use Prism\Prism\Text\Response;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
@@ -1065,7 +1071,7 @@ class ReplacingHookGemini extends Gemini
                 ReplacingHookGemini::$kept[] = $hook;
 
                 return $name === 'middleware'
-                    ? fn ($handler): \Closure => fn ($request, array $options) => $handler($request->withHeader('x-goog-api-key', $tenant), $options)
+                    ? fn ($handler): Closure => fn ($request, array $options) => $handler($request->withHeader('x-goog-api-key', $tenant), $options)
                     : fn ($request) => $request->toPsrRequest()->withHeader('x-goog-api-key', $tenant);
             });
         })->call($client);
@@ -1208,4 +1214,325 @@ it('never stores a Vertex resource under a key whose token a retry callback swap
 
     expect(array_column($wire['generations'], 'credential'))->toBe(['Bearer token-b', 'Bearer token-a'])
         ->and(array_column($wire['generations'], 'references'))->toBe(['cachedContents/owned-by-token-b-1', 'cachedContents/owned-by-token-a-2']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| A stored handle is bound to the request that actually created it
+|--------------------------------------------------------------------------
+|
+| The key is read from the client before the create, but whose resource it
+| is depends on the credential the create request carried on the wire. Code
+| holding the client (a retry callback, a provider subclass) can change it
+| between the key and the send and put it back afterwards. Each test below
+| does that, and checks from the wire only that a later call with the first
+| credential never references a resource the other one created.
+|
+*/
+
+/** Fakes Gemini: the first create with key-a is refused once; every create names its credential. */
+function fakeSwapGemini(bool $refuseFirst = true): void
+{
+    $refused = ! $refuseFirst;
+    $created = 0;
+    Http::fake(function (ClientRequest $request) use (&$refused, &$created) {
+        if (str_contains($request->url(), 'cachedContents')) {
+            if ($request->header('x-goog-api-key') === ['key-a'] && ! $refused) {
+                $refused = true;
+
+                return Http::response(['error' => ['code' => 403]], 403);
+            }
+            $created++;
+
+            return Http::response(['name' => 'cachedContents/owned-by-'.($request->header('x-goog-api-key')[0] ?? 'none').'-'.$created]);
+        }
+
+        return Http::response(scopeGenerationResponse());
+    });
+}
+
+function geminiSwapTurn(string $entry = 'text', ?Closure $retryWhen = null, array $clientOptions = [], string $provider = 'gemini'): void
+{
+    $pending = match ($entry) {
+        'structured' => Prism::structured()->withSchema(new ObjectSchema('answer', 'answer', [new StringSchema('text', 'text')], ['text'])),
+        default => Prism::text(),
+    };
+    $pending = $pending->using($provider === 'gemini' ? Provider::Gemini : $provider, 'gemini-2.0-flash', ['api_key' => 'key-a'])
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true])
+        ->withClientOptions($clientOptions);
+
+    if ($retryWhen instanceof Closure) {
+        $pending = $pending->withClientRetry(2, 0, $retryWhen);
+    }
+
+    if ($entry === 'stream') {
+        foreach ($pending->asStream() as $ignored) {
+            // Drain.
+        }
+
+        return;
+    }
+
+    $entry === 'structured' ? $pending->asStructured() : $pending->asText();
+}
+
+/** The resource names the generations referenced, from the wire. */
+function referencedNames(): array
+{
+    return array_column(scopeWire()['generations'], 'references');
+}
+
+it('stores nothing when a retry callback swaps the credential and a response listener puts it back', function (string $entry): void {
+    fakeSwapGemini();
+    $held = null;
+    Event::listen(ResponseReceived::class, function (ResponseReceived $event) use (&$held): void {
+        if ($held instanceof PendingRequest && str_contains($event->request->url(), 'cachedContents') && $event->response->successful()) {
+            $held->replaceHeaders(['x-goog-api-key' => 'key-a']);
+        }
+    });
+
+    geminiSwapTurn($entry, function ($exception, $client) use (&$held): bool {
+        $held = $client;
+        $client->replaceHeaders(['x-goog-api-key' => 'key-b']);
+
+        return true;
+    });
+    $held = null;
+    geminiSwapTurn($entry);
+
+    expect(referencedNames())->toBe(['cachedContents/owned-by-key-b-1', 'cachedContents/owned-by-key-a-2']);
+})->with(['text', 'structured', 'stream']);
+
+it('stores nothing when a retry callback swaps the credential and an on_stats observer puts it back', function (): void {
+    fakeSwapGemini();
+    $held = null;
+
+    geminiSwapTurn('text', function ($exception, $client) use (&$held): bool {
+        $held = $client;
+        $client->replaceHeaders(['x-goog-api-key' => 'key-b']);
+
+        return true;
+    }, ['on_stats' => function () use (&$held): void {
+        $held?->replaceHeaders(['x-goog-api-key' => 'key-a']);
+    }]);
+    $held = null;
+    geminiSwapTurn('text');
+
+    expect(referencedNames())->toBe(['cachedContents/owned-by-key-b-1', 'cachedContents/owned-by-key-a-2']);
+});
+
+it('stores nothing for Vertex when a retry callback swaps the token and a response listener puts it back', function (): void {
+    $refused = false;
+    $created = 0;
+    Http::fake(function (ClientRequest $request) use (&$refused, &$created) {
+        if (str_contains($request->url(), 'cachedContents')) {
+            if ($request->header('Authorization') === ['Bearer token-a'] && ! $refused) {
+                $refused = true;
+
+                return Http::response(['error' => ['code' => 403]], 403);
+            }
+            $created++;
+
+            return Http::response(['name' => 'cachedContents/owned-by-'.substr((string) $request->header('Authorization')[0], 7).'-'.$created]);
+        }
+
+        return Http::response(scopeGenerationResponse());
+    });
+    $config = ['project_id' => 'project', 'region' => 'us-central1', 'access_token' => 'token-a'];
+    $held = null;
+    Event::listen(ResponseReceived::class, function (ResponseReceived $event) use (&$held): void {
+        if ($held instanceof PendingRequest && str_contains($event->request->url(), 'cachedContents') && $event->response->successful()) {
+            $held->withToken('token-a');
+        }
+    });
+
+    Prism::text()->using(Provider::Vertex, 'gemini-2.0-flash', $config)
+        ->withClientRetry(2, 0, function ($exception, $client) use (&$held): bool {
+            $held = $client;
+            $client->withToken('token-b');
+
+            return true;
+        })
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true])
+        ->asText();
+    $held = null;
+    scopeVertexTurn($config);
+
+    expect(referencedNames())->toBe(['cachedContents/owned-by-token-b-1', 'cachedContents/owned-by-token-a-2']);
+});
+
+it('stores nothing from a request whose retry callback ran, even when nothing was changed', function (): void {
+    fakeSwapGemini();
+
+    geminiSwapTurn('text', fn (): bool => true);
+    geminiSwapTurn('text');
+
+    // The retried create was key-a's own, but the callback held the live client.
+    expect(referencedNames())->toBe(['cachedContents/owned-by-key-a-1', 'cachedContents/owned-by-key-a-2']);
+});
+
+/** A provider subclass that keeps the client it builds, as an application's own code might. */
+class HoldingGemini extends Gemini
+{
+    public static ?PendingRequest $held = null;
+
+    protected function client(array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    {
+        return self::$held = parent::client($options, $retry, $baseUrl);
+    }
+}
+
+function useHoldingGemini(): void
+{
+    HoldingGemini::$held = null;
+    app(PrismManager::class)->extend('holding-gemini', fn ($app, array $config): HoldingGemini => new HoldingGemini((string) ($config['api_key'] ?? ''), 'https://generativelanguage.googleapis.com/v1beta/models'), replace: true);
+}
+
+it('stores nothing when the client is swapped after the key and stays swapped through the create', function (): void {
+    fakeSwapGemini(refuseFirst: false);
+    useHoldingGemini();
+    $swapped = false;
+    Event::listen(CacheMissed::class, function () use (&$swapped): void {
+        if (! $swapped && HoldingGemini::$held instanceof PendingRequest) {
+            $swapped = true;
+            HoldingGemini::$held->replaceHeaders(['x-goog-api-key' => 'key-b']);
+        }
+    });
+    Event::listen(ResponseReceived::class, function (ResponseReceived $event): void {
+        if (str_contains($event->request->url(), 'cachedContents')) {
+            HoldingGemini::$held?->replaceHeaders(['x-goog-api-key' => 'key-a']);
+        }
+    });
+
+    geminiSwapTurn('text', provider: 'holding-gemini');
+    geminiSwapTurn('text', provider: 'holding-gemini');
+
+    expect(array_slice(referencedNames(), 0, 1))->toBe(['cachedContents/owned-by-key-b-1'])
+        ->and(referencedNames()[1])->toStartWith('cachedContents/owned-by-key-a-');
+});
+
+it('stores nothing when the create went out under another credential than the client holds when it is sent', function (string $what): void {
+    fakeSwapGemini(refuseFirst: false);
+    useHoldingGemini();
+    $swapped = false;
+    // Changed after the key, then put back just before the request leaves:
+    // the client agrees with the key at every read, the wire does not.
+    Event::listen(CacheMissed::class, function () use (&$swapped, $what): void {
+        if (! $swapped && HoldingGemini::$held instanceof PendingRequest) {
+            $swapped = true;
+            $what === 'header'
+                ? HoldingGemini::$held->replaceHeaders(['x-goog-api-key' => 'key-b'])
+                : HoldingGemini::$held->withOptions(['cert' => 'tenant-b.pem']);
+        }
+    });
+    Event::listen(RequestSending::class, function (RequestSending $event) use ($what): void {
+        if (str_contains($event->request->url(), 'cachedContents')) {
+            $what === 'header'
+                ? HoldingGemini::$held?->replaceHeaders(['x-goog-api-key' => 'key-a'])
+                : HoldingGemini::$held?->withOptions(['cert' => 'tenant-a.pem']);
+        }
+    });
+
+    $options = $what === 'header' ? [] : ['cert' => 'tenant-a.pem'];
+    geminiSwapTurn('text', clientOptions: $options, provider: 'holding-gemini');
+    $first = referencedNames()[0];
+    geminiSwapTurn('text', clientOptions: $options, provider: 'holding-gemini');
+
+    expect(referencedNames()[1])->not->toBe($first);
+})->with(['header', 'client option']);
+
+it('still stores and reuses one handle when nothing changes', function (): void {
+    fakeSwapGemini(refuseFirst: false);
+
+    geminiSwapTurn('text');
+    geminiSwapTurn('text');
+
+    expect(referencedNames())->toBe(['cachedContents/owned-by-key-a-1', 'cachedContents/owned-by-key-a-1']);
+});
+
+/** A Gemini handler whose create sends per-call options its client does not hold. */
+class PerCallCreateGeminiText extends GeminiText
+{
+    /** @var array<string, mixed> */
+    public static array $perCall = [];
+
+    public static bool $send = true;
+
+    protected function createCachedContent(array $prefix, string $model, int $ttl): string
+    {
+        if (! self::$send) {
+            return 'cachedContents/never-created';
+        }
+
+        $response = $this->client->send('POST', $this->cachedContentsUrl(), [...self::$perCall, 'json' => ['model' => 'models/'.$model, 'ttl' => $ttl.'s']]);
+
+        return (string) data_get($response->json(), 'name', '');
+    }
+}
+
+class PerCallCreateGemini extends Gemini
+{
+    public function text(Request $request): Response
+    {
+        return (new PerCallCreateGeminiText($this->client($request->clientOptions(), $request->clientRetry()), $this->apiKey, $this->url))->handle($request);
+    }
+}
+
+function perCallTurns(array $perCall, array $clientOptions = [], bool $send = true): array
+{
+    fakeSwapGemini(refuseFirst: false);
+    PerCallCreateGeminiText::$perCall = $perCall;
+    PerCallCreateGeminiText::$send = $send;
+    app(PrismManager::class)->extend('per-call-gemini', fn ($app, array $config): PerCallCreateGemini => new PerCallCreateGemini((string) ($config['api_key'] ?? ''), 'https://generativelanguage.googleapis.com/v1beta/models'), replace: true);
+
+    geminiSwapTurn('text', clientOptions: $clientOptions, provider: 'per-call-gemini');
+    PerCallCreateGeminiText::$perCall = [];
+    PerCallCreateGeminiText::$send = true;
+    geminiSwapTurn('text', clientOptions: $clientOptions, provider: 'per-call-gemini');
+
+    return referencedNames();
+}
+
+it('stores nothing when the create carries a credential the client does not hold', function (array $perCall, array $clientOptions): void {
+    $names = perCallTurns($perCall, $clientOptions);
+
+    // The second, plain call creates its own resource rather than reuse the first.
+    expect($names[1])->not->toBe($names[0])
+        ->and($names[1])->toStartWith('cachedContents/owned-by-key-a-');
+})->with([
+    'a header' => [['headers' => ['x-goog-api-key' => 'key-b']], []],
+    'a query parameter' => [['query' => ['key' => 'key-b']], []],
+    'a transport option the client does not set' => [['cert' => 'tenant-b.pem'], []],
+    'a transport option the client sets otherwise' => [['cert' => 'tenant-b.pem'], ['cert' => 'tenant-a.pem']],
+]);
+
+it('stores the create when its per-call options carry no credential', function (): void {
+    $names = perCallTurns(['timeout' => 12], []);
+
+    expect($names)->toBe(['cachedContents/owned-by-key-a-1', 'cachedContents/owned-by-key-a-1']);
+});
+
+it('stores nothing that no create request was seen for', function (): void {
+    $names = perCallTurns([], [], send: false);
+
+    expect($names[0])->toBe('cachedContents/never-created')
+        ->and($names[1])->toBe('cachedContents/owned-by-key-a-1');
+});
+
+it('stores nothing when the client keys differently once the create is done', function (): void {
+    fakeSwapGemini(refuseFirst: false);
+    useHoldingGemini();
+    Event::listen(ResponseReceived::class, function (ResponseReceived $event): void {
+        if (str_contains($event->request->url(), 'cachedContents')) {
+            HoldingGemini::$held?->replaceHeaders(['x-goog-api-key' => 'key-b']);
+        }
+    });
+
+    geminiSwapTurn('text', provider: 'holding-gemini');
+    Event::forget(ResponseReceived::class);
+    geminiSwapTurn('text', provider: 'holding-gemini');
+
+    expect(referencedNames()[1])->toBe('cachedContents/owned-by-key-a-2');
 });
