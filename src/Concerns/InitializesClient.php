@@ -18,9 +18,11 @@ trait InitializesClient
     {
         $timeout = (int) config('prism.request_timeout');
 
-        // Recorded as the hooks Prism itself installs, so a cache scope can
-        // tell when code after this point added one it cannot read.
-        return CachedContentScope::baseline(Http::withRequestMiddleware(fn (RequestInterface $request): RequestInterface => $request)
+        // Recorded as the state Prism itself builds, so a cache scope can tell
+        // when code after this point changed it. createPendingRequest() is a
+        // real Factory method, so no Http macro can run before the record.
+        return CachedContentScope::baseline(Http::createPendingRequest()
+            ->withRequestMiddleware(fn (RequestInterface $request): RequestInterface => $request)
             ->withResponseMiddleware(fn (ResponseInterface $response): ResponseInterface => $response)
             ->withMiddleware(SameOriginRedirects::middleware())
             ->withMiddleware(StreamDeadline::middleware())

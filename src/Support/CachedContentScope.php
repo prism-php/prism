@@ -6,6 +6,7 @@ namespace Prism\Prism\Support;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use ReflectionException;
 use ReflectionProperty;
 use WeakMap;
 
@@ -97,13 +98,13 @@ class CachedContentScope
     protected static ?WeakMap $baselines = null;
 
     /**
-     * Records the middleware and beforeSending callbacks a client carries as
-     * Prism built it. A client with no record, or with more hooks than its
-     * record, derives no resource.
+     * Records the state of a client as Prism built it, beyond its options:
+     * its middleware and beforeSending callbacks. A client with no record, or
+     * whose state no longer matches it, derives no resource.
      */
     public static function baseline(PendingRequest $client): PendingRequest
     {
-        $hooks = static::hookCounts($client);
+        $hooks = static::fingerprint($client);
 
         if ($hooks !== null) {
             if (! static::$baselines instanceof WeakMap) {
@@ -174,34 +175,47 @@ class CachedContentScope
     {
         $baseline = static::$baselines[$client] ?? null;
 
-        return $baseline === null || static::hookCounts($client) !== $baseline;
+        return $baseline === null || static::fingerprint($client) !== $baseline;
     }
 
     /**
-     * How many middleware and beforeSending callbacks the client carries, or
-     * null when they cannot be read (which then derives nothing).
+     * The client state that options do not show and that can carry a
+     * credential or change the endpoint, or null when any of it is in a form
+     * this class cannot compare (which then derives nothing):
+     *
+     * - the class: a subclass can send however it likes;
+     * - a Guzzle client or handler set on it, which sends with its own
+     *   defaults and transport;
+     * - URL template parameters, which change the endpoint after the base URL
+     *   is read;
+     * - how many middleware and beforeSending callbacks it carries.
      *
      * @return array{0: int, 1: int}|null
      */
-    protected static function hookCounts(PendingRequest $client): ?array
+    protected static function fingerprint(PendingRequest $client): ?array
     {
-        $counts = [];
-
-        foreach (['middleware', 'beforeSendingCallbacks'] as $name) {
-            if (! property_exists($client, $name)) {
-                return null;
-            }
-
-            $hooks = (new ReflectionProperty($client, $name))->getValue($client);
-
-            if (! is_countable($hooks)) {
-                return null;
-            }
-
-            $counts[] = count($hooks);
+        if ($client::class !== PendingRequest::class) {
+            return null;
         }
 
-        return [$counts[0], $counts[1]];
+        try {
+            $read = fn (string $name): mixed => (new ReflectionProperty(PendingRequest::class, $name))->getValue($client);
+
+            $middleware = $read('middleware');
+            $beforeSending = $read('beforeSendingCallbacks');
+
+            if ($read('client') !== null || $read('handler') !== null || $read('urlParameters') !== []) {
+                return null;
+            }
+        } catch (ReflectionException) {
+            return null;
+        }
+
+        if (! is_countable($middleware) || ! is_countable($beforeSending)) {
+            return null;
+        }
+
+        return [count($middleware), count($beforeSending)];
     }
 
     /**

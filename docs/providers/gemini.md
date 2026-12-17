@@ -355,14 +355,15 @@ For complete documentation on combining tools with structured output, see [Struc
 
 For text, structured and streaming requests, `cachedContentName` references an existing cached-content resource. You can also mark a stable message prefix with `withCacheHint()` and opt in through `cacheStablePrefix => true`, or an integer TTL in seconds. Opting in can create a billable cache resource. The default TTL is one hour unless the hint specifies one; integer TTLs have a minimum of 60 seconds. An explicit `cachedContentName` takes precedence. Without both a stable prefix and a remaining prompt, Prism does not create a resource. A derived resource is reused only for the same credential, endpoint, model, TTL and prefix. Every header and client option counts as part of the credential, except these, so any other per-call header or option creates its own resource:
 
-- Options: `timeout`, `connect_timeout`, `read_timeout`, `http_errors`, `debug`, `decode_content`, `delay`, `expect`, `on_headers`, `on_stats`, `progress`, `sink`, `stream` and `synchronous`.
-- Headers: `Accept`, `Accept-Encoding`, `Content-Type`, `User-Agent`, `traceparent`, `tracestate`, `baggage`, `b3`, the `X-B3-*` headers, `sentry-trace`, `uber-trace-id`, `X-Cloud-Trace-Context`, `x-datadog-trace-id`, `x-datadog-parent-id`, `x-datadog-sampling-priority`, `x-datadog-origin`, `x-datadog-tags`, `X-Amzn-Trace-Id`, `Request-Id`, `X-Request-Id` and `X-Correlation-ID`.
+- Options: `timeout`, `connect_timeout`, `read_timeout`, `http_errors`, `debug`, `decode_content`, `delay`, `expect`, `on_headers`, `on_stats`, `progress`, `sink`, `stream`, `synchronous` and Prism's internal `prism_default_timeout`.
+- Headers: `Accept`, `Accept-Encoding`, `Content-Type`, `User-Agent`, `traceparent`, `tracestate`, `baggage`, `b3`, `X-B3-TraceId`, `X-B3-SpanId`, `X-B3-ParentSpanId`, `X-B3-Sampled`, `X-B3-Flags`, `sentry-trace`, `uber-trace-id`, `X-Cloud-Trace-Context`, `x-datadog-trace-id`, `x-datadog-parent-id`, `x-datadog-sampling-priority`, `x-datadog-origin`, `x-datadog-tags`, `X-Amzn-Trace-Id`, `Request-Id`, `X-Request-Id` and `X-Correlation-ID`.
 
 Prism derives no resource when it cannot see the whole credential:
 
 - The client carries an option it cannot compare, such as a cookie jar, a custom handler or a callback.
 - Global HTTP middleware is registered.
-- Code such as a provider subclass added middleware or a `beforeSending` callback to the client.
+- Code such as a provider subclass changed the client after Prism built it: added middleware or a `beforeSending` callback, set a Guzzle client or handler, or set URL template parameters.
+- The client is not one Prism built, or not a plain `PendingRequest`.
 
 Pass a credential as provider config or a client option instead.
 

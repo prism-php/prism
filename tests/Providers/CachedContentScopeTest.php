@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Tests\Providers;
 
 use Exception;
+use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Handler\CurlHandler;
+use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Request as ClientRequest;
@@ -20,6 +23,7 @@ use Prism\Prism\Providers\Gemini\Handlers\Text as GeminiText;
 use Prism\Prism\Providers\Vertex\Vertex;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Support\CachedContentScope;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
@@ -829,9 +833,13 @@ class TenantHookGemini extends Gemini
         $client = parent::client($options, $retry, $baseUrl);
         $tenant = self::$tenant;
 
-        return self::$hook === 'middleware'
-            ? $client->withRequestMiddleware(fn ($request) => $request->withHeader('x-goog-api-key', $tenant))
-            : $client->beforeSending(fn ($request) => $request->toPsrRequest()->withHeader('x-goog-api-key', $tenant));
+        return match (self::$hook) {
+            'middleware' => $client->withRequestMiddleware(fn ($request) => $request->withHeader('x-goog-api-key', $tenant)),
+            'beforeSending' => $client->beforeSending(fn ($request) => $request->toPsrRequest()->withHeader('x-goog-api-key', $tenant)),
+            'setClient' => $client->setClient(new GuzzleClient(['handler' => $client->buildHandlerStack(), 'headers' => ['x-goog-api-key' => $tenant]])),
+            'setHandler' => $client->setHandler(fn ($request, array $options): PromiseInterface => (new CurlHandler)($request->withHeader('x-goog-api-key', $tenant), $options)),
+            'urlParameters' => $client->withUrlParameters(['tenant' => $tenant]),
+        };
     }
 }
 
@@ -861,7 +869,50 @@ it('derives no resource when a provider subclass adds a hook to the client', fun
 
     expect($wire['creates'])->toBe([])
         ->and(array_column($wire['generations'], 'references'))->toBe([null, null]);
-})->with(['middleware', 'beforeSending']);
+})->with(['middleware', 'beforeSending', 'setClient', 'setHandler']);
+
+it('derives no resource when URL template parameters choose the endpoint', function (): void {
+    fakeScopedProvider();
+    TenantHookGemini::$hook = 'urlParameters';
+    app(PrismManager::class)->extend('tenant-url-gemini', fn ($app, array $config): TenantHookGemini => new TenantHookGemini('shared-key', 'https://proxy.example.test/{tenant}/v1beta/models'), replace: true);
+
+    foreach (['tenant-x', 'tenant-y'] as $tenant) {
+        TenantHookGemini::$tenant = $tenant;
+        Prism::text()->using('tenant-url-gemini', 'gemini-2.0-flash')
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->asText();
+    }
+
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toBe([])
+        ->and(array_column($wire['generations'], 'references'))->toBe([null, null])
+        ->and($wire['generations'][1]['url'])->toContain('/tenant-y/');
+});
+
+it('builds its client without running an Http macro', function (): void {
+    fakeScopedProvider();
+    $ran = 0;
+    Http::macro('withRequestMiddleware', function () use (&$ran) {
+        $ran++;
+
+        return Http::createPendingRequest();
+    });
+
+    scopeSend(Provider::Gemini, ['api_key' => 'tenant-a-key'], 'text');
+
+    expect($ran)->toBe(0)
+        ->and(scopeWire()['creates'])->toHaveCount(1);
+});
+
+it('derives no key for a client of another class, recorded or not', function (): void {
+    $subclass = new class extends PendingRequest {};
+
+    expect(CachedContentScope::key('gemini', $subclass, 'https://gemini.example.test/v1beta/models', 'content'))->toBeNull()
+        ->and(CachedContentScope::key('gemini', CachedContentScope::baseline(new class extends PendingRequest {}), 'https://gemini.example.test/v1beta/models', 'content'))->toBeNull()
+        ->and(CachedContentScope::key('gemini', CachedContentScope::baseline(new PendingRequest), 'https://gemini.example.test/v1beta/models', 'content'))->toBeString();
+});
 
 it('derives no resource from a client Prism did not build', function (): void {
     fakeScopedProvider();
@@ -905,7 +956,13 @@ it('reuses one handle across the steps of a streamed tool loop', function (): vo
         return Http::response('data: '.json_encode($chunk)."\n\n");
     });
 
-    $tool = (new Tool)->as('lookup')->for('Lookup')->withStringParameter('q', 'Query')->using(fn (string $q): string => 'found');
+    // The tool builds another client mid-loop: recording it must not cost the
+    // loop's own client its record.
+    $tool = (new Tool)->as('lookup')->for('Lookup')->withStringParameter('q', 'Query')->using(function (string $q): string {
+        CachedContentScope::baseline(Http::createPendingRequest());
+
+        return 'found';
+    });
 
     foreach (Prism::text()
         ->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => 'tenant-a-key'])
