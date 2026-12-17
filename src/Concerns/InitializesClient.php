@@ -7,6 +7,7 @@ namespace Prism\Prism\Concerns;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\CachedContentScope;
 use Prism\Prism\Support\SameOriginRedirects;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -17,7 +18,9 @@ trait InitializesClient
     {
         $timeout = (int) config('prism.request_timeout');
 
-        return Http::withRequestMiddleware(fn (RequestInterface $request): RequestInterface => $request)
+        // Recorded as the hooks Prism itself installs, so a cache scope can
+        // tell when code after this point added one it cannot read.
+        return CachedContentScope::baseline(Http::withRequestMiddleware(fn (RequestInterface $request): RequestInterface => $request)
             ->withResponseMiddleware(fn (ResponseInterface $response): ResponseInterface => $response)
             ->withMiddleware(SameOriginRedirects::middleware())
             ->withMiddleware(StreamDeadline::middleware())
@@ -25,6 +28,6 @@ trait InitializesClient
             ->withOptions([StreamDeadline::DEFAULT_TIMEOUT_OPTION => $timeout])
             ->timeout($timeout)
             ->connectTimeout($timeout)
-            ->throw();
+            ->throw());
     }
 }

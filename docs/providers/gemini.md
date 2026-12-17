@@ -353,7 +353,18 @@ For complete documentation on combining tools with structured output, see [Struc
 
 ## Caching
 
-For text, structured and streaming requests, `cachedContentName` references an existing cached-content resource. You can also mark a stable message prefix with `withCacheHint()` and opt in through `cacheStablePrefix => true`, or an integer TTL in seconds. Opting in can create a billable cache resource. The default TTL is one hour unless the hint specifies one; integer TTLs have a minimum of 60 seconds. An explicit `cachedContentName` takes precedence. Without both a stable prefix and a remaining prompt, Prism does not create a resource. A derived resource is reused only for the same credential, endpoint, model, TTL and prefix. Every header and client option counts as part of the credential, except timeouts, error handling, content negotiation and the common tracing and correlation headers (W3C `traceparent`, B3, Datadog, Jaeger, Sentry, Google Cloud Trace, `X-Request-Id` and `X-Correlation-ID`), so any other per-call header or option creates its own resource. Prism derives no resource when the client carries an option it cannot compare, such as a cookie jar, a custom handler or a callback, or while global HTTP middleware is registered, because middleware can add a credential Prism does not see. Pass a credential as provider config or a client option instead.
+For text, structured and streaming requests, `cachedContentName` references an existing cached-content resource. You can also mark a stable message prefix with `withCacheHint()` and opt in through `cacheStablePrefix => true`, or an integer TTL in seconds. Opting in can create a billable cache resource. The default TTL is one hour unless the hint specifies one; integer TTLs have a minimum of 60 seconds. An explicit `cachedContentName` takes precedence. Without both a stable prefix and a remaining prompt, Prism does not create a resource. A derived resource is reused only for the same credential, endpoint, model, TTL and prefix. Every header and client option counts as part of the credential, except these, so any other per-call header or option creates its own resource:
+
+- Options: `timeout`, `connect_timeout`, `read_timeout`, `http_errors`, `debug`, `decode_content`, `delay`, `expect`, `on_headers`, `on_stats`, `progress`, `sink`, `stream` and `synchronous`.
+- Headers: `Accept`, `Accept-Encoding`, `Content-Type`, `User-Agent`, `traceparent`, `tracestate`, `baggage`, `b3`, the `X-B3-*` headers, `sentry-trace`, `uber-trace-id`, `X-Cloud-Trace-Context`, `x-datadog-trace-id`, `x-datadog-parent-id`, `x-datadog-sampling-priority`, `x-datadog-origin`, `x-datadog-tags`, `X-Amzn-Trace-Id`, `Request-Id`, `X-Request-Id` and `X-Correlation-ID`.
+
+Prism derives no resource when it cannot see the whole credential:
+
+- The client carries an option it cannot compare, such as a cookie jar, a custom handler or a callback.
+- Global HTTP middleware is registered.
+- Code such as a provider subclass added middleware or a `beforeSending` callback to the client.
+
+Pass a credential as provider config or a client option instead.
 
 Prism supports Gemini prompt caching, though due to Gemini requiring you first upload the cached content, it works a little differently to other providers.
 

@@ -7,16 +7,20 @@ namespace Tests\Providers;
 use Exception;
 use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\CacheStability;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\PrismManager;
+use Prism\Prism\Providers\Gemini\Gemini;
 use Prism\Prism\Providers\Gemini\Handlers\Text as GeminiText;
 use Prism\Prism\Providers\Vertex\Vertex;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use ReflectionMethod;
@@ -811,4 +815,110 @@ describe('Vertex', function (): void {
             array_map(rmdir(...), [$home.'/gcloud', $home.'/.config/gcloud', $home.'/.config', $home]);
         }
     })->with(['service account', 'authorized user']);
+});
+
+/** A Gemini subclass that adds each tenant's key in a way client options cannot show. */
+class TenantHookGemini extends Gemini
+{
+    public static string $tenant = '';
+
+    public static string $hook = 'middleware';
+
+    protected function client(array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    {
+        $client = parent::client($options, $retry, $baseUrl);
+        $tenant = self::$tenant;
+
+        return self::$hook === 'middleware'
+            ? $client->withRequestMiddleware(fn ($request) => $request->withHeader('x-goog-api-key', $tenant))
+            : $client->beforeSending(fn ($request) => $request->toPsrRequest()->withHeader('x-goog-api-key', $tenant));
+    }
+}
+
+/** A Gemini subclass that builds its own client instead of Prism's. */
+class OwnClientGemini extends Gemini
+{
+    protected function client(array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    {
+        return Http::withHeaders(['x-goog-api-key' => $this->apiKey])->withOptions($options)->baseUrl($baseUrl ?? $this->url);
+    }
+}
+
+it('derives no resource when a provider subclass adds a hook to the client', function (string $hook): void {
+    fakeScopedProvider();
+    TenantHookGemini::$hook = $hook;
+    app(PrismManager::class)->extend('tenant-hook-gemini', fn ($app, array $config): TenantHookGemini => new TenantHookGemini('', 'https://generativelanguage.googleapis.com/v1beta/models'), replace: true);
+
+    foreach (['tenant-x', 'tenant-y'] as $tenant) {
+        TenantHookGemini::$tenant = $tenant;
+        Prism::text()->using('tenant-hook-gemini', 'gemini-2.0-flash')
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->asText();
+    }
+
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toBe([])
+        ->and(array_column($wire['generations'], 'references'))->toBe([null, null]);
+})->with(['middleware', 'beforeSending']);
+
+it('derives no resource from a client Prism did not build', function (): void {
+    fakeScopedProvider();
+    app(PrismManager::class)->extend('own-client-gemini', fn ($app, array $config): OwnClientGemini => new OwnClientGemini('tenant-a-key', 'https://generativelanguage.googleapis.com/v1beta/models'), replace: true);
+
+    foreach ([1, 2] as $ignored) {
+        Prism::text()->using('own-client-gemini', 'gemini-2.0-flash')
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->asText();
+    }
+
+    expect(scopeWire()['creates'])->toBe([]);
+});
+
+it('reuses one handle for one key across text, structured and stream', function (): void {
+    fakeScopedProvider();
+
+    foreach (['text', 'stream', 'structured', 'stream'] as $entry) {
+        scopeSend(Provider::Gemini, ['api_key' => 'tenant-a-key'], $entry);
+    }
+
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toHaveCount(1)
+        ->and(array_column($wire['generations'], 'references'))->toBe(array_fill(0, 4, 'cachedContents/resource-1'));
+});
+
+it('reuses one handle across the steps of a streamed tool loop', function (): void {
+    $created = 0;
+    $streamed = 0;
+    Http::fake(function (ClientRequest $request) use (&$created, &$streamed) {
+        if (str_contains($request->url(), 'cachedContents')) {
+            return Http::response(['name' => 'cachedContents/resource-'.(++$created)]);
+        }
+
+        $chunk = ++$streamed === 1
+            ? ['candidates' => [['content' => ['parts' => [['functionCall' => ['name' => 'lookup', 'args' => ['q' => 'x']]]], 'role' => 'model'], 'finishReason' => 'STOP']]]
+            : scopeGenerationResponse();
+
+        return Http::response('data: '.json_encode($chunk)."\n\n");
+    });
+
+    $tool = (new Tool)->as('lookup')->for('Lookup')->withStringParameter('q', 'Query')->using(fn (string $q): string => 'found');
+
+    foreach (Prism::text()
+        ->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => 'tenant-a-key'])
+        ->withTools([$tool])
+        ->withMaxSteps(3)
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true])
+        ->asStream() as $ignored) {
+        // Drain: each step is sent as the generator is consumed.
+    }
+
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toHaveCount(1)
+        ->and(array_column($wire['generations'], 'references'))->toBe(['cachedContents/resource-1', 'cachedContents/resource-1']);
 });

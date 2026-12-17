@@ -6,6 +6,8 @@ namespace Prism\Prism\Support;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use ReflectionProperty;
+use WeakMap;
 
 /**
  * The cache key for a derived `cachedContents` resource handle.
@@ -91,6 +93,31 @@ class CachedContentScope
         'timeout',
     ];
 
+    /** @var WeakMap<PendingRequest, array{0: int, 1: int}>|null */
+    protected static ?WeakMap $baselines = null;
+
+    /**
+     * Records the middleware and beforeSending callbacks a client carries as
+     * Prism built it. A client with no record, or with more hooks than its
+     * record, derives no resource.
+     */
+    public static function baseline(PendingRequest $client): PendingRequest
+    {
+        $hooks = static::hookCounts($client);
+
+        if ($hooks !== null) {
+            if (! static::$baselines instanceof WeakMap) {
+                /** @var WeakMap<PendingRequest, array{0: int, 1: int}> $fresh */
+                $fresh = new WeakMap;
+                static::$baselines = $fresh;
+            }
+
+            static::$baselines[$client] = $hooks;
+        }
+
+        return $client;
+    }
+
     /**
      * The cache key, or null when the client carries an option that cannot be
      * read as plain data, in which case no resource may be derived.
@@ -110,6 +137,12 @@ class CachedContentScope
         // Global HTTP middleware can add a credential after this class reads
         // the client, so what is read here would not be the whole scope.
         if (Http::getGlobalMiddleware() !== []) {
+            return null;
+        }
+
+        // So can middleware or a beforeSending callback added to this client
+        // after Prism built it, for example by a provider subclass.
+        if (static::carriesUnreadHooks($client)) {
             return null;
         }
 
@@ -135,6 +168,40 @@ class CachedContentScope
         return 'prism:'.$provider.':cached-content:'.(is_string($secret) && $secret !== ''
             ? hash_hmac('sha256', $scope, $secret)
             : hash('sha256', $scope));
+    }
+
+    protected static function carriesUnreadHooks(PendingRequest $client): bool
+    {
+        $baseline = static::$baselines[$client] ?? null;
+
+        return $baseline === null || static::hookCounts($client) !== $baseline;
+    }
+
+    /**
+     * How many middleware and beforeSending callbacks the client carries, or
+     * null when they cannot be read (which then derives nothing).
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    protected static function hookCounts(PendingRequest $client): ?array
+    {
+        $counts = [];
+
+        foreach (['middleware', 'beforeSendingCallbacks'] as $name) {
+            if (! property_exists($client, $name)) {
+                return null;
+            }
+
+            $hooks = (new ReflectionProperty($client, $name))->getValue($client);
+
+            if (! is_countable($hooks)) {
+                return null;
+            }
+
+            $counts[] = count($hooks);
+        }
+
+        return [$counts[0], $counts[1]];
     }
 
     /**
