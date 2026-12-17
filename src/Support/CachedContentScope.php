@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Support;
 
 use Closure;
+use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\PendingRequest;
@@ -54,6 +55,14 @@ use WeakReference;
  */
 class CachedContentScope
 {
+    /**
+     * Stored under a key, in place of a resource name, once a create for that
+     * key went out otherwise than the client holds it: until it expires, that
+     * key derives no resource, so a refused store is not repeated as a new
+     * billable resource on every identical request.
+     */
+    public const REFUSED = '!refused';
+
     /** Header names, lowercased, that carry no identity: tracing and content negotiation. */
     protected const IGNORED_HEADERS = [
         'accept',
@@ -108,7 +117,7 @@ class CachedContentScope
      */
     protected const TRANSPORT_CREDENTIAL_OPTIONS = ['cert', 'cookies', 'curl', 'proxy', 'ssl_key', 'stream_context'];
 
-    /** @var WeakMap<PendingRequest, array{middleware: list<mixed>, beforeSending: list<mixed>}>|null */
+    /** @var WeakMap<PendingRequest, array{middleware: list<mixed>, beforeSending: list<mixed>, responseHooks: list<mixed>}>|null */
     protected static ?WeakMap $baselines = null;
 
     /** @var WeakMap<PendingRequest, CachedContentSends>|null */
@@ -124,6 +133,8 @@ class CachedContentScope
      * Records the state of a client as Prism built it, beyond its options:
      * its middleware and beforeSending callbacks. A client with no record, or
      * whose state no longer matches it, derives no resource.
+     *
+     * @internal
      */
     public static function baseline(PendingRequest $client, ?CachedContentSends $sends = null): PendingRequest
     {
@@ -138,7 +149,7 @@ class CachedContentScope
 
         if ($hooks !== null) {
             if (! static::$baselines instanceof WeakMap) {
-                /** @var WeakMap<PendingRequest, array{middleware: list<mixed>, beforeSending: list<mixed>}> $fresh */
+                /** @var WeakMap<PendingRequest, array{middleware: list<mixed>, beforeSending: list<mixed>, responseHooks: list<mixed>}> $fresh */
                 $fresh = new WeakMap;
                 static::$baselines = $fresh;
             }
@@ -163,6 +174,8 @@ class CachedContentScope
      * Records that caller code was handed this client (a retry callback
      * receives it). From then on the caller can change and restore it around
      * any request, so no resource created on it is stored.
+     *
+     * @internal
      */
     public static function exposed(PendingRequest $client): void
     {
@@ -179,6 +192,8 @@ class CachedContentScope
      * Records a retry predicate Prism built that runs no caller code and never
      * sees the client. Any other retry predicate on a client means caller code
      * can change the client between attempts, so that client derives no key.
+     *
+     * @internal
      */
     public static function ownRetryPredicate(Closure $predicate): Closure
     {
@@ -201,16 +216,21 @@ class CachedContentScope
      * client. Anything else is refused: the resource is still used for this
      * request, but not stored.
      *
+     * The third value says whether an attempt the create sent failed that
+     * check, in which case the caller stops deriving for $key.
+     *
      * @param  Closure(): ?string  $scope  the key for the client as it is now
      * @param  Closure(): string  $create
-     * @return array{0: string, 1: bool}
+     * @return array{0: string, 1: bool, 2: bool}
+     *
+     * @internal
      */
     public static function createFor(PendingRequest $client, Closure $scope, string $key, Closure $create): array
     {
         $sends = static::$sends instanceof WeakMap ? (static::$sends[$client] ?? null) : null;
 
         if (! $sends instanceof CachedContentSends) {
-            return [$create(), false];
+            return [$create(), false, false];
         }
 
         $sends->watch(fn (RequestInterface $request, array $options): bool => $scope() === $key && static::sentAsHeld($client, $request, $options));
@@ -223,7 +243,35 @@ class CachedContentScope
 
         $exposed = static::$exposed instanceof WeakMap && isset(static::$exposed[$client]);
 
-        return [$name, $sent && ! $exposed && $scope() === $key];
+        return [$name, $sent && ! $exposed && $scope() === $key, $sends->failedCheck()];
+    }
+
+    /**
+     * Binds a derived resource to $key, the key it was looked up or created
+     * under: every later attempt this client sends carrying $name is refused,
+     * before it is sent, unless the client still keys as $key. False when the
+     * client cannot be watched or no longer keys as $key now, in which case
+     * $name must not be sent at all.
+     *
+     * @param  Closure(): ?string  $scope  the key for the client as it is now
+     *
+     * @internal
+     */
+    public static function guard(PendingRequest $client, string $name, Closure $scope, string $key): bool
+    {
+        $sends = static::$sends instanceof WeakMap ? (static::$sends[$client] ?? null) : null;
+
+        if (! $sends instanceof CachedContentSends) {
+            return false;
+        }
+
+        if ($scope() !== $key) {
+            return false;
+        }
+
+        $sends->guard($name, fn (): bool => $scope() === $key);
+
+        return true;
     }
 
     /**
@@ -377,11 +425,14 @@ class CachedContentScope
             // Not set on the client: the request may carry only the defaults
             // (Laravel's empty cookie jar; Guzzle's proxy from the
             // environment), never a value of its own.
-            if ($name === 'proxy') {
+            $sentValue = $options[$name] ?? null;
+
+            // Exactly the proxy a Guzzle client takes from the environment
+            // when none is configured, read from Guzzle itself; any other
+            // proxy is a value the key never saw.
+            if ($name === 'proxy' && $sentValue !== null && $sentValue === static::guzzleDefaultProxy()) {
                 continue;
             }
-
-            $sentValue = $options[$name] ?? null;
 
             // Exactly Guzzle's own jar, empty: a subclass can add a cookie as
             // the request goes out whatever it counts.
@@ -420,6 +471,21 @@ class CachedContentScope
         return ! ($predicate instanceof Closure && static::$ownRetryPredicates instanceof WeakMap && isset(static::$ownRetryPredicates[$predicate]));
     }
 
+    /**
+     * The proxy option a Guzzle client is given by default (from the process
+     * environment), or null when there is none or it cannot be read.
+     */
+    protected static function guzzleDefaultProxy(): mixed
+    {
+        try {
+            $config = (new ReflectionProperty(GuzzleClient::class, 'config'))->getValue(new GuzzleClient);
+        } catch (ReflectionException) {
+            return null;
+        }
+
+        return is_array($config) ? ($config['proxy'] ?? null) : null;
+    }
+
     protected static function sendsTo(PendingRequest $client, string $baseUrl): bool
     {
         try {
@@ -447,6 +513,9 @@ class CachedContentScope
             return true;
         }
         if (! static::sameHooks($baseline['middleware'], $current['middleware'])) {
+            return true;
+        }
+        if (! static::sameHooks($baseline['responseHooks'], $current['responseHooks'])) {
             return true;
         }
 
@@ -496,11 +565,12 @@ class CachedContentScope
      *   defaults and transport;
      * - URL template parameters, which change the endpoint after the base URL
      *   is read;
-     * - which middleware and beforeSending callbacks it carries, by identity:
+     * - which middleware, beforeSending callbacks and response hooks
+     *   (afterResponse, throw and throwIf callbacks) it carries, by identity:
      *   each object held weakly, so it is compared as the same instance and
      *   never kept alive by this record.
      *
-     * @return array{middleware: list<mixed>, beforeSending: list<mixed>}|null
+     * @return array{middleware: list<mixed>, beforeSending: list<mixed>, responseHooks: list<mixed>}|null
      */
     protected static function fingerprint(PendingRequest $client): ?array
     {
@@ -513,6 +583,9 @@ class CachedContentScope
 
             $middleware = $read('middleware');
             $beforeSending = $read('beforeSendingCallbacks');
+            // afterResponse() is not in every supported Laravel release.
+            $afterResponse = property_exists(PendingRequest::class, 'afterResponseCallbacks') ? $read('afterResponseCallbacks') : [];
+            $throwHooks = [$read('throwCallback'), $read('throwIfCallback')];
 
             if ($read('client') !== null || $read('handler') !== null || $read('urlParameters') !== []) {
                 return null;
@@ -521,7 +594,7 @@ class CachedContentScope
             return null;
         }
 
-        if (! is_iterable($middleware) || ! is_iterable($beforeSending)) {
+        if (! is_iterable($middleware) || ! is_iterable($beforeSending) || ! is_iterable($afterResponse)) {
             return null;
         }
 
@@ -535,7 +608,11 @@ class CachedContentScope
             return $entries;
         };
 
-        return ['middleware' => $identities($middleware), 'beforeSending' => $identities($beforeSending)];
+        return [
+            'middleware' => $identities($middleware),
+            'beforeSending' => $identities($beforeSending),
+            'responseHooks' => [...$identities($afterResponse), ...$identities($throwHooks)],
+        ];
     }
 
     /**
@@ -565,11 +642,14 @@ class CachedContentScope
             }
         }
 
-        foreach ($material as &$values) {
-            sort($values);
+        // More than one value under one name (two values, or two spellings):
+        // which one the provider reads depends on how the values are joined
+        // and ordered on the wire, so such a client derives nothing.
+        foreach ($material as $values) {
+            if (count($values) > 1) {
+                return null;
+            }
         }
-
-        unset($values);
 
         foreach ($options as $name => $value) {
             if ($name === 'headers') {

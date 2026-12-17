@@ -85,24 +85,40 @@ trait CachesStablePrefix
 
         $name = Cache::get($key);
 
+        // A create for this key went out otherwise than the client holds it:
+        // deriving again would only create another resource that is not stored.
+        if ($name === CachedContentScope::REFUSED) {
+            return [$messages, null];
+        }
+
+        // Sent only while the client still keys as it does now: an attempt
+        // after a hook or retry changed its credential is refused, not sent.
         if (is_string($name) && $name !== '') {
-            return [$rest, $name];
+            return CachedContentScope::guard($this->client, $name, $scope, $key) ? [$rest, $name] : [$messages, null];
         }
 
         // Stored only if the create went out, on every attempt, with the
         // credential and endpoint the key names, read from the request as it
         // was sent: code holding the client can change it during the create
-        // and put it back afterwards. A resource that is not stored is still
-        // used for this request.
-        [$name, $storable] = CachedContentScope::createFor($this->client, $scope, $key, fn (): string => $this->createCachedContent($prefix, $model, $ttl));
+        // and put it back afterwards.
+        [$name, $storable, $refused] = CachedContentScope::createFor($this->client, $scope, $key, fn (): string => $this->createCachedContent($prefix, $model, $ttl));
 
         if ($name !== '' && $storable) {
             // Expire the key slightly BEFORE the resource, so a name is never
             // handed out for something the provider has already dropped.
             Cache::put($key, $name, max(1, $ttl - 60));
+        } elseif ($refused) {
+            Cache::put($key, CachedContentScope::REFUSED, max(1, $ttl - 60));
         }
 
-        return [$rest, $name === '' ? null : $name];
+        // Used for this request only when the create went out as the client
+        // holds it and the client still keys as it did: otherwise the
+        // resource may not be the credential's that would send it.
+        if ($name === '' || $refused || ! CachedContentScope::guard($this->client, $name, $scope, $key)) {
+            return [$messages, null];
+        }
+
+        return [$rest, $name];
     }
 
     /**

@@ -19,8 +19,10 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Concerns\InitializesClient;
 use Prism\Prism\Enums\CacheStability;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismCachedContentRefusedException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\PrismManager;
 use Prism\Prism\Providers\Gemini\Gemini;
@@ -348,7 +350,7 @@ describe('Gemini', function (): void {
         expect($keys[0])->toStartWith('prism:gemini:cached-content:');
     });
 
-    it('scopes every value of a credential header, under every spelling of its name', function (): void {
+    it('derives no resource when a credential header is set under a second spelling of its name', function (): void {
         fakeScopedProvider();
 
         foreach (['tenant-one', 'tenant-two'] as $extra) {
@@ -362,8 +364,9 @@ describe('Gemini', function (): void {
 
         $wire = scopeWire();
 
-        expect($wire['creates'])->toHaveCount(2);
-        expect(array_column($wire['generations'], 'references'))->toBe(['cachedContents/resource-1', 'cachedContents/resource-2']);
+        // Two values under one name: which one the provider reads depends on the wire.
+        expect($wire['creates'])->toBe([]);
+        expect(array_column($wire['generations'], 'references'))->toBe([null, null]);
     });
 
     it('scopes a per-call credential header override and a key query parameter', function (): void {
@@ -412,7 +415,6 @@ describe('Gemini', function (): void {
         'a query string, no configured key' => [['query' => 'key=one'], ['query' => 'key=two'], ''],
         'a query string beside a configured key' => [['query' => 'key=one'], ['query' => 'key=two'], 'shared-key'],
         'a client certificate' => [['cert' => '/certs/one.pem'], ['cert' => '/certs/two.pem'], 'shared-key'],
-        'a second value of a credential header' => [['headers' => ['x-goog-api-key' => ['a', 'b']]], ['headers' => ['x-goog-api-key' => ['a', 'c']]], 'shared-key'],
         'a gateway key header' => [['headers' => ['X-Api-Key' => 'one']], ['headers' => ['X-Api-Key' => 'two']], 'shared-key'],
         'a proxy credential' => [['headers' => ['Proxy-Authorization' => 'Basic one']], ['headers' => ['Proxy-Authorization' => 'Basic two']], 'shared-key'],
         'a cookie header' => [['headers' => ['Cookie' => 'session=one']], ['headers' => ['Cookie' => 'session=two']], 'shared-key'],
@@ -1417,8 +1419,9 @@ it('stores nothing when the client is swapped after the key and stays swapped th
     geminiSwapTurn('text', provider: 'holding-gemini');
     geminiSwapTurn('text', provider: 'holding-gemini');
 
-    expect(array_slice(referencedNames(), 0, 1))->toBe(['cachedContents/owned-by-key-b-1'])
-        ->and(referencedNames()[1])->toStartWith('cachedContents/owned-by-key-a-');
+    // The create went out under key-b: its resource is neither stored nor
+    // sent, and the key derives nothing more.
+    expect(referencedNames())->toBe([null, null]);
 });
 
 it('stores nothing when the create went out under another credential than the client holds when it is sent', function (string $what): void {
@@ -1445,10 +1448,10 @@ it('stores nothing when the create went out under another credential than the cl
 
     $options = $what === 'header' ? [] : ['cert' => 'tenant-a.pem'];
     geminiSwapTurn('text', clientOptions: $options, provider: 'holding-gemini');
-    $first = referencedNames()[0];
     geminiSwapTurn('text', clientOptions: $options, provider: 'holding-gemini');
 
-    expect(referencedNames()[1])->not->toBe($first);
+    // Neither the resource the swapped create made is sent, nor is one derived again.
+    expect(referencedNames())->toBe([null, null]);
 })->with(['header', 'client option']);
 
 it('still stores and reuses one handle when nothing changes', function (): void {
@@ -1520,9 +1523,9 @@ class CountsNoCookiesJar extends CookieJar
 it('stores nothing when the create carries a credential the client does not hold', function (array $perCall, array $clientOptions): void {
     $names = perCallTurns($perCall, $clientOptions);
 
-    // The second, plain call creates its own resource rather than reuse the first.
-    expect($names[1])->not->toBe($names[0])
-        ->and($names[1])->toStartWith('cachedContents/owned-by-key-a-');
+    // The create's resource is neither sent nor stored, and the key derives
+    // nothing more, so no identical request creates another.
+    expect($names)->toBe([null, null]);
 })->with([
     'a header' => [['headers' => ['x-goog-api-key' => 'key-b']], []],
     'a query parameter' => [['query' => ['key' => 'key-b']], []],
@@ -1707,4 +1710,267 @@ it('stores and reuses one handle when the client holds a query and the create se
 })->with([
     'an array' => [['query' => ['region' => 'eu', 'n' => '1000']]],
     'a string' => [['query' => 'region=eu&n=1000']],
+]);
+
+/*
+|--------------------------------------------------------------------------
+| A handle is sent only under the scope it was resolved for
+|--------------------------------------------------------------------------
+|
+| A provider subclass's response hooks (afterResponse, throw, throwIf) or a
+| retry delay closure can change the client's credential between attempts of
+| one generation. Every attempt that carries a derived resource is checked
+| as it goes out: one whose client no longer keys as it did when the
+| resource was resolved is refused, never sent.
+|
+*/
+
+/** Rotates the API key on a 429 through the named response hook. */
+class HookRotatingGemini extends Gemini
+{
+    public static string $hook = 'afterResponse';
+
+    protected function client(array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    {
+        $client = parent::client($options, $retry, $baseUrl);
+        $rotate = function ($response) use ($client): bool {
+            if ($response->status() === 429) {
+                $client->replaceHeaders(['x-goog-api-key' => 'key-b']);
+            }
+
+            return true;
+        };
+
+        match (self::$hook) {
+            'afterResponse' => $client->afterResponse($rotate),
+            'throw' => $client->throw($rotate),
+            'throwIf' => $client->throwIf($rotate),
+            // A retry delay closure is handed only the attempt and the failure,
+            // but a subclass can close over the client.
+            default => $client->retry(2, fn (int $attempt, mixed $exception): int => $rotate($exception->response) ? 0 : 0),
+        };
+
+        return $client;
+    }
+}
+
+/**
+ * Fakes Gemini: creates name the key that sent them; once armed, the next
+ * generation is answered 429 once.
+ */
+function fakeRateLimitedGeneration(bool &$armed): void
+{
+    $created = 0;
+    Http::fake(function (ClientRequest $request) use (&$armed, &$created) {
+        if (str_contains($request->url(), 'cachedContents')) {
+            $created++;
+
+            return Http::response(['name' => 'cachedContents/owned-by-'.($request->header('x-goog-api-key')[0] ?? 'none').'-'.$created]);
+        }
+
+        if ($armed) {
+            $armed = false;
+
+            return Http::response(['error' => ['code' => 429]], 429);
+        }
+
+        return Http::response(scopeGenerationResponse());
+    });
+}
+
+function hookRotatingTurn(string $hook): ?\Throwable
+{
+    HookRotatingGemini::$hook = $hook;
+    app(PrismManager::class)->extend('hook-rotating-gemini', fn ($app, array $config): HookRotatingGemini => new HookRotatingGemini((string) ($config['api_key'] ?? ''), 'https://generativelanguage.googleapis.com/v1beta/models'), replace: true);
+
+    try {
+        Prism::text()->using('hook-rotating-gemini', 'gemini-2.0-flash', ['api_key' => 'key-a'])
+            ->withClientRetry(2, 0)
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->asText();
+    } catch (\Throwable $e) {
+        return $e;
+    }
+
+    return null;
+}
+
+it('never sends a stored handle after a response hook swaps the credential', function (string $hook): void {
+    $armed = false;
+    fakeRateLimitedGeneration($armed);
+
+    // An ordinary call stores key-a's handle.
+    geminiSwapTurn('text');
+
+    // The subclass's next key-a generation is rate limited and its hook moves the client to key-b.
+    $armed = true;
+    hookRotatingTurn($hook);
+
+    $wire = scopeWire();
+
+    // The hook ran: an attempt was rate limited after the stored handle was made.
+    expect($wire['creates'])->toHaveCount(1)
+        ->and(count($wire['generations']))->toBeGreaterThanOrEqual(2);
+    expectNoForeignReference($wire);
+})->with(['afterResponse', 'throw', 'throwIf', 'retryDelay']);
+
+it('never sends a just-created handle after a response hook swaps the credential', function (): void {
+    $armed = true;
+    $created = 0;
+    Http::fake(function (ClientRequest $request) use (&$armed, &$created) {
+        if (str_contains($request->url(), 'cachedContents')) {
+            $created++;
+
+            return Http::response(['name' => 'cachedContents/owned-by-'.($request->header('x-goog-api-key')[0] ?? 'none').'-'.$created]);
+        }
+
+        if ($armed) {
+            $armed = false;
+
+            return Http::response(['error' => ['code' => 429]], 429);
+        }
+
+        return Http::response(scopeGenerationResponse());
+    });
+
+    $failure = hookRotatingTurn('retryDelay');
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toHaveCount(1)
+        ->and(array_filter($wire['generations'], fn (array $generation): bool => $generation['credential'] === 'key-b' && $generation['references'] !== null))->toBe([])
+        ->and($failure)->toBeInstanceOf(PrismCachedContentRefusedException::class);
+    expectNoForeignReference($wire);
+});
+
+it('refuses, rather than sends, an attempt whose client no longer keys as when its handle was resolved', function (): void {
+    $armed = false;
+    fakeRateLimitedGeneration($armed);
+    geminiSwapTurn('text');
+
+    $armed = true;
+    $failure = hookRotatingTurn('retryDelay');
+
+    $sentUnderB = array_filter(scopeWire()['generations'], fn (array $generation): bool => $generation['credential'] === 'key-b' && $generation['references'] !== null);
+
+    expect($sentUnderB)->toBe([])
+        ->and($failure)->toBeInstanceOf(PrismCachedContentRefusedException::class);
+});
+
+it('still sends a stored handle when nothing changes between attempts', function (): void {
+    $armed = false;
+    fakeRateLimitedGeneration($armed);
+    geminiSwapTurn('text');
+
+    // A plain retry of a rate-limited generation keeps its handle.
+    $armed = true;
+    Prism::text()->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => 'key-a'])
+        ->withClientRetry(2, 0)
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true])
+        ->asText();
+
+    expect(referencedNames())->toBe(['cachedContents/owned-by-key-a-1', 'cachedContents/owned-by-key-a-1', 'cachedContents/owned-by-key-a-1']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| A refused store is not repeated on every identical request
+|--------------------------------------------------------------------------
+*/
+
+it('creates at most one resource over two identical turns whose create is not sent as the client holds it', function (array $clientOptions): void {
+    fakeScopedProvider();
+
+    foreach ([1, 2] as $turn) {
+        scopeSend(Provider::Gemini, ['api_key' => 'shared-key'], 'text', $clientOptions);
+    }
+
+    expect(count(scopeWire()['creates']))->toBeLessThanOrEqual(1);
+})->with([
+    'a query string Guzzle re-encodes' => [['query' => 'key=a b']],
+    'a raw non-ASCII query string' => [['query' => "key=\u{e4}"]],
+]);
+
+it('creates at most one resource over two identical turns whose create is redirected to another query', function (): void {
+    $created = 0;
+    Http::fake(function (ClientRequest $request) use (&$created) {
+        if (str_contains($request->url(), 'cachedContents') && ! str_contains($request->url(), 'key=')) {
+            return Http::response('', 307, ['Location' => 'https://generativelanguage.googleapis.com/v1beta/cachedContents?key=key-z']);
+        }
+
+        if (str_contains($request->url(), 'cachedContents')) {
+            $created++;
+
+            return Http::response(['name' => 'cachedContents/resource-'.$created]);
+        }
+
+        return Http::response(scopeGenerationResponse());
+    });
+
+    foreach ([1, 2] as $turn) {
+        scopeSend(Provider::Gemini, ['api_key' => 'shared-key'], 'text');
+    }
+
+    expect($created)->toBeLessThanOrEqual(1);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Proxies and multi-valued headers
+|--------------------------------------------------------------------------
+*/
+
+/** Builds a client exactly as a Prism provider starts one. */
+class ScopeClientFactory
+{
+    use InitializesClient;
+
+    public function make(): PendingRequest
+    {
+        return $this->baseClient()->baseUrl('https://generativelanguage.googleapis.com/v1beta/models');
+    }
+}
+
+it('stores nothing from a create sent through a per-call proxy the client does not hold', function (): void {
+    $seen = [];
+    Http::fake(function (ClientRequest $request, array $options) use (&$seen) {
+        $seen[] = $options['proxy'] ?? null;
+
+        return Http::response(['name' => 'cachedContents/r']);
+    });
+    $base = 'https://generativelanguage.googleapis.com/v1beta/models';
+    $client = (new ScopeClientFactory)->make()->withHeaders(['x-goog-api-key' => 'key-a']);
+    $scope = fn (): ?string => CachedContentScope::key('gemini', $client, $base, 'c');
+    $key = $scope();
+
+    [, $stored] = CachedContentScope::createFor($client, $scope, (string) $key, fn (): string => (string) $client->send('POST', 'cachedContents', ['proxy' => 'http://tenant-b@egress.local:3128', 'json' => []])->json('name'));
+
+    expect($seen[0])->toBe('http://tenant-b@egress.local:3128')
+        ->and($stored)->toBeFalse();
+});
+
+it('still stores a create sent through the proxy the client holds', function (): void {
+    Http::fake(fn () => Http::response(['name' => 'cachedContents/r']));
+    $base = 'https://generativelanguage.googleapis.com/v1beta/models';
+    $client = (new ScopeClientFactory)->make()->withHeaders(['x-goog-api-key' => 'key-a'])->withOptions(['proxy' => 'http://tenant-a@egress.local:3128']);
+    $scope = fn (): ?string => CachedContentScope::key('gemini', $client, $base, 'c');
+    $key = $scope();
+
+    [, $stored] = CachedContentScope::createFor($client, $scope, (string) $key, fn (): string => (string) $client->post('cachedContents', [])->json('name'));
+
+    expect($key)->not->toBeNull()
+        ->and($stored)->toBeTrue();
+});
+
+it('derives no key for a header with more than one value', function (array $headers): void {
+    $base = 'https://generativelanguage.googleapis.com/v1beta/models';
+    $client = (new ScopeClientFactory)->make()->withHeaders($headers);
+
+    expect(CachedContentScope::key('gemini', $client, $base, 'c'))->toBeNull();
+})->with([
+    'the credential header' => [['x-goog-api-key' => ['key-a', 'key-b']]],
+    'the credential header, the other order' => [['x-goog-api-key' => ['key-b', 'key-a']]],
+    'another header' => [['x-goog-api-key' => 'key-a', 'x-goog-user-project' => ['proj-1', 'proj-2']]],
+    'two spellings of one header' => [['x-goog-api-key' => 'key-a', 'X-Goog-Api-Key' => 'key-b']],
 ]);

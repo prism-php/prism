@@ -7,6 +7,7 @@ namespace Prism\Prism\Streaming;
 use Closure;
 use Illuminate\Http\Client\PendingRequest;
 use LogicException;
+use Prism\Prism\Exceptions\PrismCachedContentRefusedException;
 use Prism\Prism\Exceptions\PrismInvalidStreamDeadlineException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Support\CachedContentScope;
@@ -206,7 +207,8 @@ class StreamDeadline
     {
         for ($failure = $exception; $failure instanceof Throwable; $failure = $failure->getPrevious()) {
             if ($failure instanceof PrismStreamDeadlineExceededException
-                || $failure instanceof PrismInvalidStreamDeadlineException) {
+                || $failure instanceof PrismInvalidStreamDeadlineException
+                || $failure instanceof PrismCachedContentRefusedException) {
                 return true;
             }
         }
