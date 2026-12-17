@@ -70,11 +70,14 @@ trait CachesStablePrefix
             return [$rest, $name];
         }
 
-        $name = $this->createCachedContent($prefix, $model, $ttl);
+        // Stored only if the create went out, on every attempt, with the
+        // credential and endpoint the key names, read from the request as it
+        // was sent: code holding the client can change it during the create
+        // and put it back afterwards. A resource that is not stored is still
+        // used for this request.
+        [$name, $storable] = CachedContentScope::createFor($this->client, $scope, $key, fn (): string => $this->createCachedContent($prefix, $model, $ttl));
 
-        // Stored only if the client still keys the same way: a retry callback
-        // may have changed the credential or endpoint during the create.
-        if ($name !== '' && $scope() === $key) {
+        if ($name !== '' && $storable) {
             Cache::put($key, $name, max(1, $ttl - 60));
         }
 

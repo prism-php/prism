@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Support;
 
+use Closure;
+use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\RequestInterface;
 use ReflectionException;
 use ReflectionProperty;
 use WeakMap;
@@ -96,15 +99,27 @@ class CachedContentScope
         'timeout',
     ];
 
+    /**
+     * Client options that can carry a credential without appearing in the
+     * request's headers or URL, compared on every attempt a create sends.
+     */
+    protected const TRANSPORT_CREDENTIAL_OPTIONS = ['cert', 'cookies', 'curl', 'proxy', 'ssl_key', 'stream_context'];
+
     /** @var WeakMap<PendingRequest, array{middleware: list<mixed>, beforeSending: list<mixed>}>|null */
     protected static ?WeakMap $baselines = null;
+
+    /** @var WeakMap<PendingRequest, CachedContentSends>|null */
+    protected static ?WeakMap $sends = null;
+
+    /** @var WeakMap<PendingRequest, true>|null clients a caller's retry callback has been handed */
+    protected static ?WeakMap $exposed = null;
 
     /**
      * Records the state of a client as Prism built it, beyond its options:
      * its middleware and beforeSending callbacks. A client with no record, or
      * whose state no longer matches it, derives no resource.
      */
-    public static function baseline(PendingRequest $client): PendingRequest
+    public static function baseline(PendingRequest $client, ?CachedContentSends $sends = null): PendingRequest
     {
         // Only a client from Laravel's own factory, with no global middleware,
         // starts from a state this class knows: a factory subclass, or global
@@ -123,9 +138,68 @@ class CachedContentScope
             }
 
             static::$baselines[$client] = $hooks;
+
+            if ($sends instanceof CachedContentSends) {
+                if (! static::$sends instanceof WeakMap) {
+                    /** @var WeakMap<PendingRequest, CachedContentSends> $watch */
+                    $watch = new WeakMap;
+                    static::$sends = $watch;
+                }
+
+                static::$sends[$client] = $sends;
+            }
         }
 
         return $client;
+    }
+
+    /**
+     * Records that caller code was handed this client (a retry callback
+     * receives it). From then on the caller can change and restore it around
+     * any request, so no resource created on it is stored.
+     */
+    public static function exposed(PendingRequest $client): void
+    {
+        if (! static::$exposed instanceof WeakMap) {
+            /** @var WeakMap<PendingRequest, true> $fresh */
+            $fresh = new WeakMap;
+            static::$exposed = $fresh;
+        }
+
+        static::$exposed[$client] = true;
+    }
+
+    /**
+     * Creates a resource and says whether it may be stored under $key: only
+     * if every attempt the create sent went out with the credential and
+     * endpoint $key names, read from the request as it was sent, the client
+     * still keys the same afterwards, and no caller code was ever handed the
+     * client. Anything else is refused: the resource is still used for this
+     * request, but not stored.
+     *
+     * @param  Closure(): ?string  $scope  the key for the client as it is now
+     * @param  Closure(): string  $create
+     * @return array{0: string, 1: bool}
+     */
+    public static function createFor(PendingRequest $client, Closure $scope, string $key, Closure $create): array
+    {
+        $sends = static::$sends instanceof WeakMap ? (static::$sends[$client] ?? null) : null;
+
+        if (! $sends instanceof CachedContentSends) {
+            return [$create(), false];
+        }
+
+        $sends->watch(fn (RequestInterface $request, array $options): bool => $scope() === $key && static::sentAsHeld($client, $request, $options));
+
+        try {
+            $name = $create();
+        } finally {
+            $sent = $sends->finish();
+        }
+
+        $exposed = static::$exposed instanceof WeakMap && isset(static::$exposed[$client]);
+
+        return [$name, $sent && ! $exposed && $scope() === $key];
     }
 
     /**
@@ -186,6 +260,100 @@ class CachedContentScope
         return 'prism:'.$provider.':cached-content:'.(is_string($secret) && $secret !== ''
             ? hash_hmac('sha256', $scope, $secret)
             : hash('sha256', $scope));
+    }
+
+    /**
+     * Whether a request went out with exactly the headers, query and
+     * transport credentials the client holds: what the key was read from is
+     * what was sent.
+     *
+     * @param  array<array-key, mixed>  $options  the options it was sent with
+     */
+    protected static function sentAsHeld(PendingRequest $client, RequestInterface $request, array $options): bool
+    {
+        $held = $client->getOptions();
+
+        // Basic auth is turned into a header on the way out, so the two
+        // cannot be compared; such a create is not stored.
+        if (array_key_exists('auth', $held) || array_key_exists('auth', $options)) {
+            return false;
+        }
+
+        $expected = [];
+
+        foreach (is_array($held['headers'] ?? null) ? $held['headers'] : [] as $name => $value) {
+            $lower = strtolower(trim((string) $name));
+
+            if (in_array($lower, static::IGNORED_HEADERS, true)) {
+                continue;
+            }
+
+            foreach (is_array($value) ? $value : [$value] as $one) {
+                $expected[$lower][] = is_scalar($one) ? (string) $one : $one;
+            }
+        }
+
+        $sent = [];
+
+        foreach ($request->getHeaders() as $name => $values) {
+            $lower = strtolower((string) $name);
+            if (in_array($lower, static::IGNORED_HEADERS, true)) {
+                continue;
+            }
+            if (in_array($lower, ['host', 'content-length'], true)) {
+                continue;
+            }
+
+            $sent[$lower] = $values;
+        }
+
+        ksort($expected);
+        ksort($sent);
+
+        if ($expected !== $sent) {
+            return false;
+        }
+
+        $heldQuery = $held['query'] ?? [];
+
+        if (is_string($heldQuery)) {
+            parse_str($heldQuery, $heldQuery);
+        }
+
+        parse_str($request->getUri()->getQuery(), $sentQuery);
+
+        if (! is_array($heldQuery) || $heldQuery != $sentQuery) {
+            return false;
+        }
+
+        foreach (static::TRANSPORT_CREDENTIAL_OPTIONS as $name) {
+            if (array_key_exists($name, $held)) {
+                if (! array_key_exists($name, $options) || $held[$name] !== $options[$name]) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            // Not set on the client: the request may carry only the defaults
+            // (Laravel's empty cookie jar; Guzzle's proxy from the
+            // environment), never a value of its own.
+            if ($name === 'proxy') {
+                continue;
+            }
+
+            $sentValue = $options[$name] ?? null;
+
+            if ($name === 'cookies' && $sentValue instanceof CookieJar && $sentValue->count() === 0) {
+                continue;
+            }
+
+            if (! in_array($sentValue, [null, false, '', []], true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     protected static function sendsTo(PendingRequest $client, string $baseUrl): bool

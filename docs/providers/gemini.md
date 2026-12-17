@@ -369,7 +369,7 @@ Prism derives no resource when it cannot see the whole credential:
 
 Pass a credential as provider config or a client option instead.
 
-A resource is stored for reuse only if the client still has the credential and endpoint it had when Prism began creating the resource. If a `withClientRetry()` callback changes them during the create (a key pool switching keys, for example), that request still uses the new resource, but it is not stored.
+A resource is stored for reuse only if the create request that actually went out carried the same credential and endpoint as the client had when Prism began creating the resource, and the client still has them afterwards. Prism compares what was sent, not only what the client holds, so a listener or `beforeSending` callback that swaps the credential for one send and puts it back is caught. If a `withClientRetry()` callback runs during the create (a key pool switching keys, for example), that request still uses the new resource, but nothing is stored from that client: the callback can change the credential in ways Prism cannot see. A per-request header, query parameter or transport credential (a client certificate or a cookie) that the client was not built with also means nothing is stored.
 
 Prism supports Gemini prompt caching, though due to Gemini requiring you first upload the cached content, it works a little differently to other providers.
 

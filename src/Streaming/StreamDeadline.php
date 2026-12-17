@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Prism\Prism\Streaming;
 
 use Closure;
+use Illuminate\Http\Client\PendingRequest;
 use LogicException;
 use Prism\Prism\Exceptions\PrismInvalidStreamDeadlineException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Support\CachedContentScope;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
@@ -176,7 +178,19 @@ class StreamDeadline
                 return false;
             }
 
-            return ! is_callable($when) || (bool) $when($exception, ...$context);
+            if (! is_callable($when)) {
+                return true;
+            }
+
+            // The caller's callback is handed the live client, so from here
+            // on no cached resource created on it is stored.
+            foreach ($context as $client) {
+                if ($client instanceof PendingRequest) {
+                    CachedContentScope::exposed($client);
+                }
+            }
+
+            return (bool) $when($exception, ...$context);
         };
         $retry[3] ??= true;
         ksort($retry);
