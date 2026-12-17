@@ -33,8 +33,9 @@ const ANON_ANTHROPIC_REQUESTED_MODEL = 'claude-leak-requested-7731';
 function anonProviderStrings(): array
 {
     return [
-        // Every provider value the fakes send carries LEAK; underscores and hyphens never occur in a generated id.
-        'LEAK',
+        // Every provider value the fakes send carries LEAK~. A generated id is letters and digits, so it can spell
+        // LEAK (case-insensitively) by chance, but never with the tilde.
+        'LEAK~',
         ANON_OPENAI_REQUESTED_MODEL,
         ANON_ANTHROPIC_REQUESTED_MODEL,
         'gpt-',
@@ -76,13 +77,13 @@ function expectOpenAiUsageOnly(array $usage): void
 function anonOpenAiResponse(array $output): array
 {
     return [
-        'id' => 'resp_LEAKresp7731',
+        'id' => 'resp_LEAK~resp7731',
         'object' => 'response',
         'created_at' => 1741989983,
         'status' => 'completed',
-        'model' => 'gpt-LEAK-served-7731',
-        'service_tier' => 'LEAKtier',
-        'system_fingerprint' => 'fp_LEAKfp7731',
+        'model' => 'gpt-LEAK~-served-7731',
+        'service_tier' => 'LEAK~tier',
+        'system_fingerprint' => 'fp_LEAK~fp7731',
         'output' => $output,
         'usage' => [
             'input_tokens' => 20,
@@ -98,7 +99,7 @@ function anonOpenAiResponse(array $output): array
 function anonOpenAiText(string $text): array
 {
     return [
-        'id' => 'msg_LEAKmsg7731',
+        'id' => 'msg_LEAK~msg7731',
         'type' => 'message',
         'status' => 'completed',
         'role' => 'assistant',
@@ -110,11 +111,11 @@ function anonOpenAiText(string $text): array
 function anonOpenAiCall(string $callId, string $arguments = '{}'): array
 {
     return [
-        'id' => 'fc_LEAK'.$callId,
+        'id' => 'fc_LEAK~'.$callId,
         'type' => 'function_call',
         'status' => 'completed',
         'arguments' => $arguments,
-        'call_id' => 'call_LEAK'.$callId,
+        'call_id' => 'call_LEAK~'.$callId,
         'name' => 'hand_back',
     ];
 }
@@ -126,10 +127,10 @@ function anonOpenAiCall(string $callId, string $arguments = '{}'): array
 function anonAnthropicResponse(array $content, string $stopReason = 'end_turn'): array
 {
     return [
-        'id' => 'msg_LEAKanthropic7731',
+        'id' => 'msg_LEAK~anthropic7731',
         'type' => 'message',
         'role' => 'assistant',
-        'model' => 'claude-LEAK-served-7731',
+        'model' => 'claude-LEAK~-served-7731',
         'content' => $content,
         'stop_reason' => $stopReason,
         'stop_sequence' => null,
@@ -138,7 +139,7 @@ function anonAnthropicResponse(array $content, string $stopReason = 'end_turn'):
             'output_tokens' => 3,
             'cache_creation_input_tokens' => 0,
             'cache_read_input_tokens' => 0,
-            'service_tier' => 'LEAKtier',
+            'service_tier' => 'LEAK~tier',
         ],
     ];
 }
@@ -153,8 +154,8 @@ function anonSse(array $events): string
 
 function anonOpenAiStream(): string
 {
-    $response = ['id' => 'resp_LEAKresp7731', 'object' => 'response', 'created_at' => 1750705325, 'status' => 'in_progress', 'model' => 'gpt-LEAK-served-7731', 'output' => [], 'usage' => null];
-    $item = 'msg_LEAKmsg7731';
+    $response = ['id' => 'resp_LEAK~resp7731', 'object' => 'response', 'created_at' => 1750705325, 'status' => 'in_progress', 'model' => 'gpt-LEAK~-served-7731', 'output' => [], 'usage' => null];
+    $item = 'msg_LEAK~msg7731';
 
     return anonSse([
         ['type' => 'response.created', 'sequence_number' => 0, 'response' => $response],
@@ -172,7 +173,7 @@ function anonOpenAiStream(): string
 function anonAnthropicStream(): string
 {
     return anonSse([
-        ['type' => 'message_start', 'message' => ['id' => 'msg_LEAKanthropic7731', 'type' => 'message', 'role' => 'assistant', 'model' => 'claude-LEAK-served-7731', 'content' => [], 'usage' => ['input_tokens' => 11, 'output_tokens' => 1]]],
+        ['type' => 'message_start', 'message' => ['id' => 'msg_LEAK~anthropic7731', 'type' => 'message', 'role' => 'assistant', 'model' => 'claude-LEAK~-served-7731', 'content' => [], 'usage' => ['input_tokens' => 11, 'output_tokens' => 1]]],
         ['type' => 'content_block_start', 'index' => 0, 'content_block' => ['type' => 'text', 'text' => '']],
         ['type' => 'content_block_delta', 'index' => 0, 'delta' => ['type' => 'text_delta', 'text' => 'Hello']],
         ['type' => 'content_block_delta', 'index' => 0, 'delta' => ['type' => 'text_delta', 'text' => ' there']],
@@ -258,8 +259,8 @@ it('returns tool calls under generated call_ ids, revealing no provider', functi
         ])),
         'api.anthropic.com/*' => Http::response(anonAnthropicResponse([
             ['type' => 'text', 'text' => 'Over to you.'],
-            ['type' => 'tool_use', 'id' => 'toolu_LEAKone7731', 'name' => 'hand_back', 'input' => ['reason' => 'a']],
-            ['type' => 'tool_use', 'id' => 'toolu_LEAKtwo7731', 'name' => 'hand_back', 'input' => ['reason' => 'b']],
+            ['type' => 'tool_use', 'id' => 'toolu_LEAK~one7731', 'name' => 'hand_back', 'input' => ['reason' => 'a']],
+            ['type' => 'tool_use', 'id' => 'toolu_LEAK~two7731', 'name' => 'hand_back', 'input' => ['reason' => 'b']],
         ], 'tool_use')),
     ])->preventStrayRequests();
 
@@ -318,7 +319,7 @@ it('streams every chunk under one generated id and the registered name, revealin
 it('ends a failed stream with a generic error event, revealing no provider', function (string $provider): void {
     Exceptions::fake();
 
-    $leak = ['error' => ['type' => 'overloaded_error', 'message' => 'claude-LEAK-served-7731 at https://LEAK.internal is overloaded']];
+    $leak = ['error' => ['type' => 'overloaded_error', 'message' => 'claude-LEAK~-served-7731 at https://LEAK~.internal is overloaded']];
 
     Http::fake([
         'api.openai.com/v1/responses' => Http::response($leak, 500),
@@ -349,7 +350,7 @@ it('ends a failed stream with a generic error event, revealing no provider', fun
 it('answers a failed completion with the generic error, revealing no provider', function (string $provider): void {
     Exceptions::fake();
 
-    $leak = ['error' => ['type' => 'overloaded_error', 'message' => 'claude-LEAK-served-7731 at https://LEAK.internal is overloaded']];
+    $leak = ['error' => ['type' => 'overloaded_error', 'message' => 'claude-LEAK~-served-7731 at https://LEAK~.internal is overloaded']];
 
     Http::fake([
         'api.openai.com/v1/responses' => Http::response($leak, 500),
@@ -391,15 +392,15 @@ it('keeps one response consistent: calls sharing a provider id share the generat
         text: '',
         finishReason: FinishReason::ToolCalls,
         toolCalls: [
-            new ToolCall(id: 'toolu_LEAKsame', name: 'hand_back', arguments: ['n' => 1]),
-            new ToolCall(id: 'toolu_LEAKother', name: 'hand_back', arguments: ['n' => 2]),
-            new ToolCall(id: 'toolu_LEAKsame', name: 'hand_back', arguments: ['n' => 1]),
+            new ToolCall(id: 'toolu_LEAK~same', name: 'hand_back', arguments: ['n' => 1]),
+            new ToolCall(id: 'toolu_LEAK~other', name: 'hand_back', arguments: ['n' => 2]),
+            new ToolCall(id: 'toolu_LEAK~same', name: 'hand_back', arguments: ['n' => 1]),
             new ToolCall(id: '', name: 'hand_back', arguments: []),
             new ToolCall(id: '', name: 'hand_back', arguments: []),
         ],
         toolResults: [],
         usage: new Usage(1, 1),
-        meta: new Meta('msg_LEAKmeta', 'claude-LEAK-meta'),
+        meta: new Meta('msg_LEAK~meta', 'claude-LEAK~-meta'),
         messages: collect(),
     ));
 
