@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Support;
 
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Http;
 
 /**
  * The cache key for a derived `cachedContents` resource handle.
@@ -21,7 +22,9 @@ use Illuminate\Http\Client\PendingRequest;
  * client option is part of the scope except a short list known to carry no
  * identity (timeouts, error handling, tracing and content negotiation), and
  * when an option cannot be read as plain data (a cookie jar, a custom handler,
- * a closure) there is no key at all and the caller derives no resource. A
+ * a closure), when global HTTP middleware is registered (it can add a
+ * credential this class never sees), or when the endpoint is unknown, there is
+ * no key at all and the caller derives no resource. A
  * credential this class has never heard of therefore costs a resource write,
  * never another tenant's handle.
  *
@@ -44,18 +47,28 @@ class CachedContentScope
     protected const IGNORED_HEADERS = [
         'accept',
         'accept-encoding',
+        'b3',
         'baggage',
         'content-type',
         'request-id',
         'sentry-trace',
         'traceparent',
         'tracestate',
+        'uber-trace-id',
         'user-agent',
         'x-amzn-trace-id',
+        'x-b3-flags',
         'x-b3-parentspanid',
         'x-b3-sampled',
         'x-b3-spanid',
         'x-b3-traceid',
+        'x-cloud-trace-context',
+        'x-correlation-id',
+        'x-datadog-origin',
+        'x-datadog-parent-id',
+        'x-datadog-sampling-priority',
+        'x-datadog-tags',
+        'x-datadog-trace-id',
         'x-request-id',
     ];
 
@@ -89,6 +102,17 @@ class CachedContentScope
      */
     public static function key(string $provider, PendingRequest $client, string $baseUrl, string $content, #[\SensitiveParameter] ?array $minted = null): ?string
     {
+        // An unknown endpoint cannot scope a handle.
+        if (trim($baseUrl) === '') {
+            return null;
+        }
+
+        // Global HTTP middleware can add a credential after this class reads
+        // the client, so what is read here would not be the whole scope.
+        if (Http::getGlobalMiddleware() !== []) {
+            return null;
+        }
+
         $material = static::credentialMaterial($client, $minted);
 
         if ($material === null) {
@@ -97,12 +121,20 @@ class CachedContentScope
 
         // serialize(), not JSON: a credential need not be valid UTF-8, and two
         // different byte strings must never encode alike.
-        return 'prism:'.$provider.':cached-content:'.hash('sha256', serialize([
+        $scope = serialize([
             'provider' => $provider,
             'base_url' => rtrim($baseUrl, '/'),
             'credential' => $material,
             'content' => $content,
-        ]));
+        ]);
+
+        // Keyed with the application key where there is one, so a reader of
+        // the cache store's key names cannot test guesses of a weak credential.
+        $secret = config('app.key');
+
+        return 'prism:'.$provider.':cached-content:'.(is_string($secret) && $secret !== ''
+            ? hash_hmac('sha256', $scope, $secret)
+            : hash('sha256', $scope));
     }
 
     /**

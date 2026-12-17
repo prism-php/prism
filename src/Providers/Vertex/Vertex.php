@@ -150,7 +150,8 @@ class Vertex extends Provider
     {
         $accessToken = $this->resolveAccessToken();
         $identity = $this->mintedIdentity;
-        // Kept no longer than this one derivation needs it.
+        // Kept no longer than this one derivation needs it. A failed mint
+        // never sets it (see the mint sites).
         $this->mintedIdentity = null;
 
         $minted = $this->baseClient()->withToken($accessToken);
@@ -255,9 +256,11 @@ class Vertex extends Provider
             throw new PrismException('Invalid Vertex AI service account credentials file');
         }
 
+        $token = $this->generateJwtToken($credentials);
+        // Recorded only once a token exists: a failed mint leaves nothing behind.
         $this->mintedIdentity = $this->mintedCredentialIdentity($credentials);
 
-        return $this->generateJwtToken($credentials);
+        return $token;
     }
 
     /**
@@ -316,9 +319,10 @@ class Vertex extends Provider
             $credentials = $contents === false ? null : json_decode($contents, true);
 
             if (isset($credentials['type']) && $credentials['type'] === 'authorized_user') {
+                $token = $this->refreshAccessToken($credentials);
                 $this->mintedIdentity = $this->mintedCredentialIdentity($credentials);
 
-                return $this->refreshAccessToken($credentials);
+                return $token;
             }
         }
 

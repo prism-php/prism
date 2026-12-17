@@ -73,7 +73,9 @@ trait CachesStablePrefix
         $key = CachedContentScope::key(
             'gemini',
             $this->client,
-            $this->geminiBaseUrl(),
+            // The handler's own base URL, never the configured fallback: a
+            // handler built without one derives nothing rather than guess.
+            $this->cacheBaseUrl(),
             $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR),
         );
 

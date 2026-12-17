@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Providers;
 
+use Exception;
 use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Http\Client\Request as ClientRequest;
@@ -12,10 +13,14 @@ use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\CacheStability;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Providers\Gemini\Handlers\Text as GeminiText;
+use Prism\Prism\Providers\Vertex\Vertex;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use ReflectionMethod;
+use ReflectionProperty;
 
 /*
 |--------------------------------------------------------------------------
@@ -417,6 +422,30 @@ describe('Gemini', function (): void {
         foreach ([
             ['timeout' => 30, 'connect_timeout' => 5, 'headers' => ['X-Request-Id' => 'one', 'traceparent' => '00-aa-01-01', 'User-Agent' => 'app/1']],
             ['timeout' => 60, 'connect_timeout' => 9, 'headers' => ['X-Request-Id' => 'two', 'traceparent' => '00-bb-02-01', 'User-Agent' => 'app/2']],
+            ['headers' => [
+                'X-Cloud-Trace-Context' => '105445aa7843bc8bf206b12000100000/1;o=1',
+                'X-Correlation-ID' => 'corr-1',
+                'uber-trace-id' => 'aa:bb:0:1',
+                'b3' => 'aa-bb-1',
+                'X-B3-Flags' => '1',
+                'x-datadog-trace-id' => '1',
+                'x-datadog-parent-id' => '2',
+                'x-datadog-sampling-priority' => '1',
+                'x-datadog-origin' => 'synthetics',
+                'x-datadog-tags' => '_dd.p.dm=-1',
+            ]],
+            ['headers' => [
+                'X-Cloud-Trace-Context' => '205445aa7843bc8bf206b12000100000/2;o=1',
+                'X-Correlation-ID' => 'corr-2',
+                'uber-trace-id' => 'cc:dd:0:1',
+                'b3' => 'cc-dd-1',
+                'X-B3-Flags' => '0',
+                'x-datadog-trace-id' => '3',
+                'x-datadog-parent-id' => '4',
+                'x-datadog-sampling-priority' => '2',
+                'x-datadog-origin' => 'rum',
+                'x-datadog-tags' => '_dd.p.dm=-2',
+            ]],
         ] as $options) {
             scopeSend(Provider::Gemini, ['api_key' => 'tenant-a-key'], 'text', $options);
         }
@@ -440,6 +469,61 @@ describe('Gemini', function (): void {
         'a closure inside curl' => [fn (): array => ['curl' => [CURLOPT_PROGRESSFUNCTION => static fn (): int => 0]]],
         'a redirect callback' => [fn (): array => ['allow_redirects' => ['max' => 2, 'on_redirect' => static fn (): null => null]]],
     ]);
+
+    it('derives no resource while global HTTP middleware could add a credential', function (string $entry): void {
+        fakeScopedProvider();
+        $tenant = 'tenant-a-key';
+        // A tenant's key added by middleware, outside every client option.
+        Http::globalRequestMiddleware(function ($request) use (&$tenant) {
+            return $request->withHeader('x-goog-api-key', $tenant);
+        });
+
+        foreach (['tenant-a-key', 'tenant-b-key'] as $tenant) {
+            scopeSend(Provider::Gemini, ['api_key' => ''], $entry);
+        }
+
+        $wire = scopeWire();
+
+        expect($wire['creates'])->toBe([]);
+        expect(array_column($wire['generations'], 'references'))->toBe([null, null]);
+    })->with(['text', 'structured', 'stream']);
+
+    it('derives no resource from a handler built without a base URL', function (): void {
+        fakeScopedProvider();
+        $request = Prism::text()
+            ->using(Provider::Gemini, 'gemini-2.0-flash')
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->toRequest();
+
+        foreach ([1, 2] as $ignored) {
+            $client = Http::withHeaders(['x-goog-api-key' => 'tenant-a-key'])
+                ->baseUrl('https://gateway.example/v1beta/models');
+
+            (new GeminiText($client, 'tenant-a-key'))->handle($request);
+        }
+
+        $wire = scopeWire();
+
+        expect($wire['creates'])->toBe([]);
+        expect(array_column($wire['generations'], 'references'))->toBe([null, null]);
+    });
+
+    it('keys the handle with the application key, so a key name cannot confirm a guess', function (): void {
+        fakeScopedProvider();
+        $keys = [];
+        Event::listen(KeyWritten::class, function (KeyWritten $event) use (&$keys): void {
+            $keys[] = $event->key;
+        });
+
+        foreach (['base64:'.base64_encode(str_repeat('a', 32)), 'base64:'.base64_encode(str_repeat('b', 32))] as $appKey) {
+            config()->set('app.key', $appKey);
+            scopeSend(Provider::Gemini, ['api_key' => 'tenant-a-key'], 'text');
+        }
+
+        expect($keys)->toHaveCount(2);
+        expect($keys[0])->not->toBe($keys[1]);
+    });
 });
 
 describe('Vertex', function (): void {
@@ -675,4 +759,56 @@ describe('Vertex', function (): void {
         expect($wire['creates'])->toBe([]);
         expect(array_column($wire['generations'], 'references'))->toBe([null, null]);
     });
+
+    it('keeps no credential identity on the provider once a request has used it', function (): void {
+        fakeScopedProvider();
+        $path = scopeServiceAccountFile('svc-a@project-one.iam.gserviceaccount.com');
+        $request = Prism::text()
+            ->using(Provider::Vertex, 'gemini-2.0-flash')
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->toRequest();
+
+        try {
+            $vertex = new Vertex('project-one', 'us-central1', null, $path);
+            $vertex->text($request);
+        } finally {
+            unlink($path);
+        }
+
+        expect(scopeWire()['creates'])->toHaveCount(1);
+        expect((new ReflectionProperty($vertex, 'mintedIdentity'))->getValue($vertex))->toBeNull();
+    });
+
+    it('keeps no credential identity on the provider after a failed mint', function (string $source): void {
+        Http::fake(['oauth2.googleapis.com/*' => Http::response(['error' => 'invalid_grant'], 400)]);
+        $home = sys_get_temp_dir().'/prism-adc-'.bin2hex(random_bytes(4));
+        $saved = ['HOME' => getenv('HOME'), 'APPDATA' => getenv('APPDATA'), 'GOOGLE_APPLICATION_CREDENTIALS' => getenv('GOOGLE_APPLICATION_CREDENTIALS')];
+        $path = tempnam(sys_get_temp_dir(), 'prism-sa-');
+        file_put_contents($path, json_encode(['type' => 'service_account', 'client_email' => 'svc@project-one.iam.gserviceaccount.com', 'private_key_id' => 'k', 'private_key' => 'not a key'], JSON_THROW_ON_ERROR));
+        $adc = json_encode(['type' => 'authorized_user', 'client_id' => 'client', 'client_secret' => 'secret', 'refresh_token' => 'refresh'], JSON_THROW_ON_ERROR);
+
+        mkdir($home.'/gcloud', 0777, true);
+        mkdir($home.'/.config/gcloud', 0777, true);
+        file_put_contents($home.'/gcloud/application_default_credentials.json', $adc);
+        file_put_contents($home.'/.config/gcloud/application_default_credentials.json', $adc);
+        putenv('HOME='.$home);
+        putenv('APPDATA='.$home);
+        putenv('GOOGLE_APPLICATION_CREDENTIALS');
+
+        try {
+            $vertex = new Vertex('project-one', 'us-central1', null, $source === 'service account' ? $path : null);
+            $resolve = new ReflectionMethod($vertex, 'resolveAccessToken');
+
+            expect(fn (): mixed => $resolve->invoke($vertex))->toThrow(Exception::class);
+            expect((new ReflectionProperty($vertex, 'mintedIdentity'))->getValue($vertex))->toBeNull();
+        } finally {
+            foreach ($saved as $name => $value) {
+                putenv($value === false ? $name : $name.'='.$value);
+            }
+
+            array_map(unlink(...), [$path, $home.'/gcloud/application_default_credentials.json', $home.'/.config/gcloud/application_default_credentials.json']);
+            array_map(rmdir(...), [$home.'/gcloud', $home.'/.config/gcloud', $home.'/.config', $home]);
+        }
+    })->with(['service account', 'authorized user']);
 });
