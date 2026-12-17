@@ -362,7 +362,8 @@ Prism derives no resource when it cannot see the whole credential:
 
 - The client carries an option it cannot compare, such as a cookie jar, a custom handler or a callback.
 - Global HTTP middleware is registered.
-- Code such as a provider subclass changed the client after Prism built it: added middleware or a `beforeSending` callback, set a Guzzle client or handler, or set URL template parameters.
+- The `Http` facade resolves to a factory other than Laravel's own `Illuminate\Http\Client\Factory` (for example a subclass bound in the container).
+- Code such as a provider subclass changed the client after Prism built it: added, removed or replaced middleware or a `beforeSending` callback, set a Guzzle client or handler, or set URL template parameters.
 - The client is not one Prism built, or not a plain `PendingRequest`.
 
 Pass a credential as provider config or a client option instead.

@@ -36,6 +36,13 @@ class Vertex extends Provider
      */
     protected ?string $mintedIdentity = null;
 
+    /**
+     * A digest of the token minted beside $mintedIdentity. The identity scopes
+     * a request only when the token it sends is this one: a subclass that
+     * returns another token is scoped by that token instead.
+     */
+    protected ?string $mintedTokenDigest = null;
+
     public function __construct(
         public readonly string $projectId,
         public readonly string $region,
@@ -149,10 +156,15 @@ class Vertex extends Provider
     protected function clientWithMintedCredential(array $options = [], array $retry = []): array
     {
         $accessToken = $this->resolveAccessToken();
-        $identity = $this->mintedIdentity;
-        // Kept no longer than this one derivation needs it. A failed mint
-        // never sets it (see the mint sites).
+        // The identity stands for the credential only when the token sent is
+        // the one minted from it; any other token is scoped by its own value.
+        $identity = $this->mintedTokenDigest !== null && hash_equals($this->mintedTokenDigest, hash('sha256', $accessToken))
+            ? $this->mintedIdentity
+            : null;
+        // Kept no longer than this one derivation needs them. A failed mint
+        // never sets them (see the mint sites).
         $this->mintedIdentity = null;
+        $this->mintedTokenDigest = null;
 
         $minted = $this->baseClient()->withToken($accessToken);
         // The header exactly as the client set it, before per-call options.
@@ -221,9 +233,19 @@ class Vertex extends Provider
         );
     }
 
+    /**
+     * @param  array<string, mixed>  $credentials
+     */
+    protected function recordMint(array $credentials, #[\SensitiveParameter] string $token): void
+    {
+        $this->mintedIdentity = $this->mintedCredentialIdentity($credentials);
+        $this->mintedTokenDigest = hash('sha256', $token);
+    }
+
     protected function resolveAccessToken(): string
     {
         $this->mintedIdentity = null;
+        $this->mintedTokenDigest = null;
 
         if ($this->accessToken !== null && $this->accessToken !== '') {
             return $this->accessToken;
@@ -258,7 +280,7 @@ class Vertex extends Provider
 
         $token = $this->generateJwtToken($credentials);
         // Recorded only once a token exists: a failed mint leaves nothing behind.
-        $this->mintedIdentity = $this->mintedCredentialIdentity($credentials);
+        $this->recordMint($credentials, $token);
 
         return $token;
     }
@@ -320,7 +342,7 @@ class Vertex extends Provider
 
             if (isset($credentials['type']) && $credentials['type'] === 'authorized_user') {
                 $token = $this->refreshAccessToken($credentials);
-                $this->mintedIdentity = $this->mintedCredentialIdentity($credentials);
+                $this->recordMint($credentials, $token);
 
                 return $token;
             }

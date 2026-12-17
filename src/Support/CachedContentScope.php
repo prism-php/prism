@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Support;
 
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use ReflectionException;
 use ReflectionProperty;
 use WeakMap;
+use WeakReference;
 
 /**
  * The cache key for a derived `cachedContents` resource handle.
@@ -94,7 +96,7 @@ class CachedContentScope
         'timeout',
     ];
 
-    /** @var WeakMap<PendingRequest, array{0: int, 1: int}>|null */
+    /** @var WeakMap<PendingRequest, array{middleware: list<mixed>, beforeSending: list<mixed>}>|null */
     protected static ?WeakMap $baselines = null;
 
     /**
@@ -104,11 +106,18 @@ class CachedContentScope
      */
     public static function baseline(PendingRequest $client): PendingRequest
     {
+        // Only a client from Laravel's own factory, with no global middleware,
+        // starts from a state this class knows: a factory subclass, or global
+        // middleware, can add hooks before this record is taken.
+        if (! static::factoryIsPlain()) {
+            return $client;
+        }
+
         $hooks = static::fingerprint($client);
 
         if ($hooks !== null) {
             if (! static::$baselines instanceof WeakMap) {
-                /** @var WeakMap<PendingRequest, array{0: int, 1: int}> $fresh */
+                /** @var WeakMap<PendingRequest, array{middleware: list<mixed>, beforeSending: list<mixed>}> $fresh */
                 $fresh = new WeakMap;
                 static::$baselines = $fresh;
             }
@@ -135,9 +144,10 @@ class CachedContentScope
             return null;
         }
 
-        // Global HTTP middleware can add a credential after this class reads
-        // the client, so what is read here would not be the whole scope.
-        if (Http::getGlobalMiddleware() !== []) {
+        // Global HTTP middleware, or a factory that is not Laravel's own, can
+        // add a credential after this class reads the client, so what is read
+        // here would not be the whole scope.
+        if (! static::factoryIsPlain()) {
             return null;
         }
 
@@ -171,11 +181,59 @@ class CachedContentScope
             : hash('sha256', $scope));
     }
 
+    protected static function factoryIsPlain(): bool
+    {
+        $factory = Http::getFacadeRoot();
+
+        return is_object($factory) && $factory::class === Factory::class && Http::getGlobalMiddleware() === [];
+    }
+
     protected static function carriesUnreadHooks(PendingRequest $client): bool
     {
         $baseline = static::$baselines[$client] ?? null;
+        $current = static::fingerprint($client);
 
-        return $baseline === null || static::fingerprint($client) !== $baseline;
+        if ($baseline === null || $current === null) {
+            return true;
+        }
+        if (! static::sameHooks($baseline['middleware'], $current['middleware'])) {
+            return true;
+        }
+
+        return ! static::sameHooks($baseline['beforeSending'], $current['beforeSending']);
+    }
+
+    /**
+     * The same hooks, in the same order: each object the very instance it was
+     * (a replaced hook is a different instance, even of the same class), each
+     * other value identical.
+     *
+     * @param  list<mixed>  $recorded
+     * @param  list<mixed>  $current
+     */
+    protected static function sameHooks(array $recorded, array $current): bool
+    {
+        if (count($recorded) !== count($current)) {
+            return false;
+        }
+
+        foreach ($recorded as $index => $entry) {
+            $now = $current[$index];
+
+            if ($entry instanceof WeakReference) {
+                if (! $now instanceof WeakReference || $entry->get() === null || $entry->get() !== $now->get()) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if ($now instanceof WeakReference || $entry !== $now) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -188,9 +246,11 @@ class CachedContentScope
      *   defaults and transport;
      * - URL template parameters, which change the endpoint after the base URL
      *   is read;
-     * - how many middleware and beforeSending callbacks it carries.
+     * - which middleware and beforeSending callbacks it carries, by identity:
+     *   each object held weakly, so it is compared as the same instance and
+     *   never kept alive by this record.
      *
-     * @return array{0: int, 1: int}|null
+     * @return array{middleware: list<mixed>, beforeSending: list<mixed>}|null
      */
     protected static function fingerprint(PendingRequest $client): ?array
     {
@@ -211,11 +271,21 @@ class CachedContentScope
             return null;
         }
 
-        if (! is_countable($middleware) || ! is_countable($beforeSending)) {
+        if (! is_iterable($middleware) || ! is_iterable($beforeSending)) {
             return null;
         }
 
-        return [count($middleware), count($beforeSending)];
+        $identities = function (iterable $hooks): array {
+            $entries = [];
+
+            foreach ($hooks as $hook) {
+                $entries[] = is_object($hook) ? WeakReference::create($hook) : $hook;
+            }
+
+            return $entries;
+        };
+
+        return ['middleware' => $identities($middleware), 'beforeSending' => $identities($beforeSending)];
     }
 
     /**

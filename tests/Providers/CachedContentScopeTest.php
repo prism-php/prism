@@ -10,6 +10,7 @@ use GuzzleHttp\Cookie\CookieJar;
 use GuzzleHttp\Handler\CurlHandler;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Event;
@@ -978,4 +979,132 @@ it('reuses one handle across the steps of a streamed tool loop', function (): vo
 
     expect($wire['creates'])->toHaveCount(1)
         ->and(array_column($wire['generations'], 'references'))->toBe(['cachedContents/resource-1', 'cachedContents/resource-1']);
+});
+
+/** A Vertex subclass that mints as Prism does, then sends a per-tenant token instead. */
+class DownscopingVertex extends Vertex
+{
+    public static string $tenant = '';
+
+    protected function resolveAccessToken(): string
+    {
+        parent::resolveAccessToken();
+
+        return 'tenant-token-'.self::$tenant;
+    }
+}
+
+it('scopes a Vertex request by the token it sends when that is not the token Prism minted', function (): void {
+    fakeScopedProvider();
+    $file = scopeServiceAccountFile('shared@project.iam.gserviceaccount.com');
+    app(PrismManager::class)->extend('downscoping-vertex', fn ($app, array $config): DownscopingVertex => new DownscopingVertex('project', 'us-central1', null, $file), replace: true);
+
+    foreach (['a', 'b'] as $tenant) {
+        DownscopingVertex::$tenant = $tenant;
+        Prism::text()->using('downscoping-vertex', 'gemini-2.0-flash')
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->asText();
+    }
+
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toHaveCount(2)
+        ->and(array_column($wire['creates'], 'credential'))->toBe(['Bearer tenant-token-a', 'Bearer tenant-token-b']);
+    expectEveryReferenceIsOwn($wire);
+});
+
+/** A factory bound in the container that adds a tenant's key to every client it makes. */
+class TenantFactory extends Factory
+{
+    public static string $tenant = '';
+
+    protected function newPendingRequest()
+    {
+        $tenant = self::$tenant;
+
+        return parent::newPendingRequest()->withRequestMiddleware(fn ($request) => $request->withHeader('x-goog-api-key', $tenant));
+    }
+}
+
+it('derives no resource when the Http factory is not Laravel\'s own', function (): void {
+    Http::swap(new TenantFactory);
+    fakeScopedProvider();
+
+    foreach (['tenant-x', 'tenant-y'] as $tenant) {
+        TenantFactory::$tenant = $tenant;
+        scopeSend(Provider::Gemini, ['api_key' => 'shared-key'], 'text');
+    }
+
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toBe([])
+        ->and(array_column($wire['generations'], 'references'))->toBe([null, null]);
+});
+
+/** A Gemini subclass that replaces one of Prism's hooks in place, keeping the count. */
+class ReplacingHookGemini extends Gemini
+{
+    public static string $tenant = '';
+
+    protected function client(array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    {
+        $client = parent::client($options, $retry, $baseUrl);
+        $tenant = self::$tenant;
+        $name = self::$hook;
+
+        // Swap the first hook for one that adds the tenant's key: same count.
+        // The replaced hook is kept alive, so only its identity tells.
+        (function () use ($name, $tenant): void {
+            $first = true;
+            $this->{$name} = $this->{$name}->map(function ($hook) use (&$first, $tenant, $name) {
+                if (! $first) {
+                    return $hook;
+                }
+                $first = false;
+                ReplacingHookGemini::$kept[] = $hook;
+
+                return $name === 'middleware'
+                    ? fn ($handler): \Closure => fn ($request, array $options) => $handler($request->withHeader('x-goog-api-key', $tenant), $options)
+                    : fn ($request) => $request->toPsrRequest()->withHeader('x-goog-api-key', $tenant);
+            });
+        })->call($client);
+
+        return $client;
+    }
+
+    public static string $hook = 'middleware';
+
+    /** @var list<mixed> */
+    public static array $kept = [];
+}
+
+it('derives no resource when a hook is replaced in place, keeping the count', function (string $hook): void {
+    fakeScopedProvider();
+    ReplacingHookGemini::$hook = $hook;
+    app(PrismManager::class)->extend('replacing-hook-gemini', fn ($app, array $config): ReplacingHookGemini => new ReplacingHookGemini('', 'https://generativelanguage.googleapis.com/v1beta/models'), replace: true);
+
+    foreach (['tenant-x', 'tenant-y'] as $tenant) {
+        ReplacingHookGemini::$tenant = $tenant;
+        Prism::text()->using('replacing-hook-gemini', 'gemini-2.0-flash')
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->asText();
+    }
+
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toBe([])
+        ->and(array_column($wire['generations'], 'references'))->toBe([null, null]);
+})->with(['middleware', 'beforeSendingCallbacks']);
+
+it('derives no key for a client built while global middleware was registered, once it is gone', function (): void {
+    Http::globalRequestMiddleware(fn ($request) => $request->withHeader('x-goog-api-key', 'tenant-global'));
+    $client = CachedContentScope::baseline(Http::createPendingRequest());
+
+    // The middleware stays on the client; only the factory forgets it.
+    (fn (): array => $this->globalMiddleware = [])->call(Http::getFacadeRoot());
+
+    expect(Http::getGlobalMiddleware())->toBe([])
+        ->and(CachedContentScope::key('gemini', $client, 'https://generativelanguage.googleapis.com/v1beta/models', 'content'))->toBeNull();
 });
