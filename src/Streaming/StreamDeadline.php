@@ -173,7 +173,7 @@ class StreamDeadline
         $when = $retry[2] ?? null;
 
         $retry[1] ??= 0;
-        $retry[2] = static function (mixed $exception, mixed ...$context) use ($when): bool {
+        $predicate = static function (mixed $exception, mixed ...$context) use ($when): bool {
             if (self::isFinal($exception)) {
                 return false;
             }
@@ -192,6 +192,9 @@ class StreamDeadline
 
             return (bool) $when($exception, ...$context);
         };
+        // Without a caller predicate this one runs no caller code, so a
+        // cached-content scope may still derive a key for the client.
+        $retry[2] = is_callable($when) ? $predicate : CachedContentScope::ownRetryPredicate($predicate);
         $retry[3] ??= true;
         ksort($retry);
 

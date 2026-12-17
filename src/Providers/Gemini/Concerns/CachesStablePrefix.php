@@ -76,7 +76,9 @@ trait CachesStablePrefix
         $scope = fn (): ?string => CachedContentScope::key('gemini', $this->client, $this->cacheBaseUrl(), $content);
         $key = $scope();
 
-        // A client the scope cannot read gets no derived resource at all.
+        // A client the scope cannot read, or whose retry callback could send
+        // this request again under another credential, gets no derived
+        // resource at all: none is looked up, none is created.
         if ($key === null) {
             return [$messages, null];
         }

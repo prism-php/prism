@@ -411,12 +411,10 @@ describe('Gemini', function (): void {
     })->with([
         'a query string, no configured key' => [['query' => 'key=one'], ['query' => 'key=two'], ''],
         'a query string beside a configured key' => [['query' => 'key=one'], ['query' => 'key=two'], 'shared-key'],
-        'the auth option' => [['auth' => ['user', 'one']], ['auth' => ['user', 'two']], 'shared-key'],
         'a client certificate' => [['cert' => '/certs/one.pem'], ['cert' => '/certs/two.pem'], 'shared-key'],
         'a second value of a credential header' => [['headers' => ['x-goog-api-key' => ['a', 'b']]], ['headers' => ['x-goog-api-key' => ['a', 'c']]], 'shared-key'],
         'a gateway key header' => [['headers' => ['X-Api-Key' => 'one']], ['headers' => ['X-Api-Key' => 'two']], 'shared-key'],
         'a proxy credential' => [['headers' => ['Proxy-Authorization' => 'Basic one']], ['headers' => ['Proxy-Authorization' => 'Basic two']], 'shared-key'],
-        'credentials that are not UTF-8' => [['auth' => ['user', "pw\xFE"]], ['auth' => ['user', "pw\xFF"]], 'shared-key'],
         'a cookie header' => [['headers' => ['Cookie' => 'session=one']], ['headers' => ['Cookie' => 'session=two']], 'shared-key'],
         'a curl proxy' => [['curl' => [CURLOPT_PROXY => 'http://one:secret@proxy.invalid:8080']], ['curl' => [CURLOPT_PROXY => 'http://two:secret@proxy.invalid:8080']], 'shared-key'],
         'a curl proxy password' => [['curl' => [CURLOPT_PROXYPASSWORD => 'one']], ['curl' => [CURLOPT_PROXYPASSWORD => 'two']], 'shared-key'],
@@ -1116,16 +1114,17 @@ it('derives no key for a client built while global middleware was registered, on
         ->and(CachedContentScope::key('gemini', $client, 'https://generativelanguage.googleapis.com/v1beta/models', 'content'))->toBeNull();
 });
 
-it('never stores a resource under a key whose credential a retry callback swapped during the create', function (): void {
+it('derives no resource for a client whose retry callback swaps the credential', function (): void {
     $refusedOnce = false;
     $created = 0;
     Http::fake(function (ClientRequest $request) use (&$refusedOnce, &$created) {
-        if (str_contains($request->url(), 'cachedContents')) {
-            if ($request->header('x-goog-api-key') === ['key-a'] && ! $refusedOnce) {
-                $refusedOnce = true;
+        if ($request->header('x-goog-api-key') === ['key-a'] && ! $refusedOnce) {
+            $refusedOnce = true;
 
-                return Http::response(['error' => ['code' => 403]], 403);
-            }
+            return Http::response(['error' => ['code' => 403]], 403);
+        }
+
+        if (str_contains($request->url(), 'cachedContents')) {
             $created++;
 
             return Http::response(['name' => 'cachedContents/owned-by-'.$request->header('x-goog-api-key')[0].'-'.$created]);
@@ -1149,9 +1148,11 @@ it('never stores a resource under a key whose credential a retry callback swappe
 
     $wire = scopeWire();
 
-    expect(array_column($wire['generations'], 'credential'))->toBe(['key-b', 'key-a'])
-        ->and(array_column($wire['generations'], 'references'))->toBe(['cachedContents/owned-by-key-b-1', 'cachedContents/owned-by-key-a-2']);
-    expectEveryReferenceIsOwn(['creates' => array_values(array_filter($wire['creates'], fn (array $create): bool => $create['name'] !== '')), 'generations' => $wire['generations']]);
+    // The first call is refused under key-a and retried under key-b, with no
+    // resource either way; the later call creates and references its own.
+    expect(array_column($wire['generations'], 'credential'))->toBe(['key-a', 'key-b', 'key-a'])
+        ->and(array_column($wire['generations'], 'references'))->toBe([null, null, 'cachedContents/owned-by-key-a-1']);
+    expectNoForeignReference($wire);
 });
 
 /** A Gemini subclass that sends each tenant through its own gateway, which adds the credential. */
@@ -1184,16 +1185,17 @@ it('derives no resource when the client sends somewhere other than the scoped en
         ->and(array_column($wire['generations'], 'url'))->each->toStartWith('https://gateway-');
 });
 
-it('never stores a Vertex resource under a key whose token a retry callback swapped during the create', function (): void {
+it('derives no Vertex resource for a client whose retry callback swaps the token', function (): void {
     $refusedOnce = false;
     $created = 0;
     Http::fake(function (ClientRequest $request) use (&$refusedOnce, &$created) {
-        if (str_contains($request->url(), 'cachedContents')) {
-            if ($request->header('Authorization') === ['Bearer token-a'] && ! $refusedOnce) {
-                $refusedOnce = true;
+        if ($request->header('Authorization') === ['Bearer token-a'] && ! $refusedOnce) {
+            $refusedOnce = true;
 
-                return Http::response(['error' => ['code' => 403]], 403);
-            }
+            return Http::response(['error' => ['code' => 403]], 403);
+        }
+
+        if (str_contains($request->url(), 'cachedContents')) {
             $created++;
 
             return Http::response(['name' => 'cachedContents/owned-by-'.substr((string) $request->header('Authorization')[0], 7).'-'.$created]);
@@ -1213,8 +1215,9 @@ it('never stores a Vertex resource under a key whose token a retry callback swap
 
     $wire = scopeWire();
 
-    expect(array_column($wire['generations'], 'credential'))->toBe(['Bearer token-b', 'Bearer token-a'])
-        ->and(array_column($wire['generations'], 'references'))->toBe(['cachedContents/owned-by-token-b-1', 'cachedContents/owned-by-token-a-2']);
+    expect(array_column($wire['generations'], 'credential'))->toBe(['Bearer token-a', 'Bearer token-b', 'Bearer token-a'])
+        ->and(array_column($wire['generations'], 'references'))->toBe([null, null, 'cachedContents/owned-by-token-a-1']);
+    expectNoForeignReference($wire);
 });
 
 /*
@@ -1231,18 +1234,19 @@ it('never stores a Vertex resource under a key whose token a retry callback swap
 |
 */
 
-/** Fakes Gemini: the first create with key-a is refused once; every create names its credential. */
+/** Fakes Gemini: the first request with key-a is refused once; every create names its credential. */
 function fakeSwapGemini(bool $refuseFirst = true): void
 {
     $refused = ! $refuseFirst;
     $created = 0;
     Http::fake(function (ClientRequest $request) use (&$refused, &$created) {
-        if (str_contains($request->url(), 'cachedContents')) {
-            if ($request->header('x-goog-api-key') === ['key-a'] && ! $refused) {
-                $refused = true;
+        if ($request->header('x-goog-api-key') === ['key-a'] && ! $refused) {
+            $refused = true;
 
-                return Http::response(['error' => ['code' => 403]], 403);
-            }
+            return Http::response(['error' => ['code' => 403]], 403);
+        }
+
+        if (str_contains($request->url(), 'cachedContents')) {
             $created++;
 
             return Http::response(['name' => 'cachedContents/owned-by-'.($request->header('x-goog-api-key')[0] ?? 'none').'-'.$created]);
@@ -1302,7 +1306,8 @@ it('stores nothing when a retry callback swaps the credential and a response lis
     $held = null;
     geminiSwapTurn($entry);
 
-    expect(referencedNames())->toBe(['cachedContents/owned-by-key-b-1', 'cachedContents/owned-by-key-a-2']);
+    // The call with the retry callback derives no resource, refused or retried.
+    expect(referencedNames())->toBe([null, null, 'cachedContents/owned-by-key-a-1']);
 })->with(['text', 'structured', 'stream']);
 
 it('stores nothing when a retry callback swaps the credential and an on_stats observer puts it back', function (): void {
@@ -1320,19 +1325,21 @@ it('stores nothing when a retry callback swaps the credential and an on_stats ob
     $held = null;
     geminiSwapTurn('text');
 
-    expect(referencedNames())->toBe(['cachedContents/owned-by-key-b-1', 'cachedContents/owned-by-key-a-2']);
+    // The call with the retry callback derives no resource, refused or retried.
+    expect(referencedNames())->toBe([null, null, 'cachedContents/owned-by-key-a-1']);
 });
 
 it('stores nothing for Vertex when a retry callback swaps the token and a response listener puts it back', function (): void {
     $refused = false;
     $created = 0;
     Http::fake(function (ClientRequest $request) use (&$refused, &$created) {
-        if (str_contains($request->url(), 'cachedContents')) {
-            if ($request->header('Authorization') === ['Bearer token-a'] && ! $refused) {
-                $refused = true;
+        if ($request->header('Authorization') === ['Bearer token-a'] && ! $refused) {
+            $refused = true;
 
-                return Http::response(['error' => ['code' => 403]], 403);
-            }
+            return Http::response(['error' => ['code' => 403]], 403);
+        }
+
+        if (str_contains($request->url(), 'cachedContents')) {
             $created++;
 
             return Http::response(['name' => 'cachedContents/owned-by-'.substr((string) $request->header('Authorization')[0], 7).'-'.$created]);
@@ -1361,7 +1368,7 @@ it('stores nothing for Vertex when a retry callback swaps the token and a respon
     $held = null;
     scopeVertexTurn($config);
 
-    expect(referencedNames())->toBe(['cachedContents/owned-by-token-b-1', 'cachedContents/owned-by-token-a-2']);
+    expect(referencedNames())->toBe([null, null, 'cachedContents/owned-by-token-a-1']);
 });
 
 it('stores nothing from a request whose retry callback ran, even when nothing was changed', function (): void {
@@ -1370,8 +1377,8 @@ it('stores nothing from a request whose retry callback ran, even when nothing wa
     geminiSwapTurn('text', fn (): bool => true);
     geminiSwapTurn('text');
 
-    // The retried create was key-a's own, but the callback held the live client.
-    expect(referencedNames())->toBe(['cachedContents/owned-by-key-a-1', 'cachedContents/owned-by-key-a-2']);
+    // Nothing was changed, but the callback held the live client.
+    expect(referencedNames())->toBe([null, null, 'cachedContents/owned-by-key-a-1']);
 });
 
 /** A provider subclass that keeps the client it builds, as an application's own code might. */
@@ -1519,6 +1526,7 @@ it('stores nothing when the create carries a credential the client does not hold
 })->with([
     'a header' => [['headers' => ['x-goog-api-key' => 'key-b']], []],
     'a query parameter' => [['query' => ['key' => 'key-b']], []],
+    'a query value equal to the held one only as a number' => [['query' => ['key' => '1e3']], ['query' => ['key' => '1000']]],
     'a transport option the client does not set' => [['cert' => 'tenant-b.pem'], []],
     'a transport option the client sets otherwise' => [['cert' => 'tenant-b.pem'], ['cert' => 'tenant-a.pem']],
     'a cookie jar holding a cookie' => [['cookies' => CookieJar::fromArray(['session' => 'tenant-b'], 'generativelanguage.googleapis.com')], []],
@@ -1553,3 +1561,150 @@ it('stores nothing when the client keys differently once the create is done', fu
 
     expect(referencedNames()[1])->toBe('cachedContents/owned-by-key-a-2');
 });
+
+/*
+|--------------------------------------------------------------------------
+| A handle is only referenced by the credential that created it
+|--------------------------------------------------------------------------
+|
+| A retry callback is handed the live client and can change its credential
+| between attempts. A generation that references a stored handle and is then
+| retried under another credential would reference a resource that is not
+| its own, so a client carrying a caller's retry callback looks up and stores
+| nothing. Basic and digest auth are applied outside the headers a create is
+| checked against, so such a client derives nothing either, rather than
+| create a resource on every call that is never reused.
+|
+*/
+
+/**
+ * Fakes the provider: every create names the credential it was sent with,
+ * and once armed, the next generation sent with $refuse is refused once.
+ *
+ * @param  Closure(ClientRequest): string  $credential
+ */
+function fakeRefusingGeneration(bool &$armed, string $refuse, Closure $credential): void
+{
+    $created = 0;
+    Http::fake(function (ClientRequest $request) use (&$armed, &$created, $refuse, $credential) {
+        if (str_contains($request->url(), 'oauth2.googleapis.com')) {
+            return Http::response(['access_token' => 'minted']);
+        }
+
+        if (str_contains($request->url(), 'cachedContents')) {
+            $created++;
+
+            return Http::response(['name' => 'cachedContents/owned-by-'.$credential($request).'-'.$created]);
+        }
+
+        if ($armed && $credential($request) === $refuse) {
+            $armed = false;
+
+            return Http::response(['error' => ['code' => 403]], 403);
+        }
+
+        if (str_contains($request->url(), 'streamGenerateContent')) {
+            return Http::response('data: '.json_encode(scopeGenerationResponse())."\n\n");
+        }
+
+        return Http::response(scopeGenerationResponse());
+    });
+}
+
+/**
+ * Every generation that references a resource, refused or not, references
+ * one created with the credential that generation was sent with.
+ */
+function expectNoForeignReference(array $wire): void
+{
+    $owner = [];
+
+    foreach ($wire['creates'] as $create) {
+        $owner[$create['name']] = $create['credential'];
+    }
+
+    foreach ($wire['generations'] as $generation) {
+        if ($generation['references'] === null) {
+            continue;
+        }
+
+        expect($owner)->toHaveKey($generation['references'])
+            ->and($owner[$generation['references']])->toBe($generation['credential']);
+    }
+}
+
+it('never sends a stored Gemini handle under a credential a retry callback swapped in', function (string $entry): void {
+    $armed = false;
+    fakeRefusingGeneration($armed, 'key-a', fn (ClientRequest $request): string => $request->header('x-goog-api-key')[0] ?? 'none');
+
+    // An ordinary call stores key-a's handle.
+    geminiSwapTurn($entry);
+
+    // A key pool: the next key-a generation is refused and retried with key-b.
+    $armed = true;
+    geminiSwapTurn($entry, fn ($exception, $client): bool => (bool) $client->replaceHeaders(['x-goog-api-key' => 'key-b']));
+
+    $wire = scopeWire();
+
+    expect(array_column($wire['generations'], 'credential'))->toContain('key-b');
+    expectNoForeignReference($wire);
+})->with(['text', 'structured', 'stream']);
+
+it('never sends a stored Vertex handle under a token a retry callback swapped in', function (): void {
+    $armed = false;
+    fakeRefusingGeneration($armed, 'Bearer token-a', fn (ClientRequest $request): string => $request->header('Authorization')[0] ?? 'none');
+    $config = ['project_id' => 'project', 'region' => 'us-central1', 'access_token' => 'token-a'];
+
+    scopeVertexTurn($config);
+
+    $armed = true;
+    Prism::text()->using(Provider::Vertex, 'gemini-2.0-flash', $config)
+        ->withClientRetry(2, 0, fn ($exception, $client): bool => (bool) $client->withToken('token-b'))
+        ->withMessages(scopeHintedMessages())
+        ->withProviderOptions(['cacheStablePrefix' => true])
+        ->asText();
+
+    $wire = scopeWire();
+
+    expect(array_column($wire['generations'], 'credential'))->toContain('Bearer token-b');
+    expectNoForeignReference($wire);
+});
+
+it('still stores and reuses one handle for a client whose retry runs no caller callback', function (): void {
+    fakeSwapGemini(refuseFirst: false);
+
+    foreach ([1, 2] as $turn) {
+        Prism::text()->using(Provider::Gemini, 'gemini-2.0-flash', ['api_key' => 'key-a'])
+            ->withClientRetry(2, 0)
+            ->withMessages(scopeHintedMessages())
+            ->withProviderOptions(['cacheStablePrefix' => true])
+            ->asText();
+    }
+
+    expect(referencedNames())->toBe(['cachedContents/owned-by-key-a-1', 'cachedContents/owned-by-key-a-1']);
+});
+
+it('derives no resource for a client that uses the auth option', function (array $auth): void {
+    fakeScopedProvider();
+
+    foreach ([1, 2] as $turn) {
+        scopeSend(Provider::Gemini, ['api_key' => 'shared-key'], 'text', ['auth' => $auth]);
+    }
+
+    $wire = scopeWire();
+
+    expect($wire['creates'])->toBe([])
+        ->and(array_column($wire['generations'], 'references'))->toBe([null, null]);
+})->with([
+    'basic auth' => [['user', 'one']],
+    'credentials that are not UTF-8' => [['user', "pw\xFE"]],
+]);
+
+it('stores and reuses one handle when the client holds a query and the create sends it unchanged', function (array $clientOptions): void {
+    $names = perCallTurns([], $clientOptions);
+
+    expect($names)->toBe(['cachedContents/owned-by-key-a-1', 'cachedContents/owned-by-key-a-1']);
+})->with([
+    'an array' => [['query' => ['region' => 'eu', 'n' => '1000']]],
+    'a string' => [['query' => 'region=eu&n=1000']],
+]);

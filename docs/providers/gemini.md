@@ -366,10 +366,12 @@ Prism derives no resource when it cannot see the whole credential:
 - Code such as a provider subclass changed the client after Prism built it: added, removed or replaced middleware or a `beforeSending` callback, set a Guzzle client or handler, or set URL template parameters.
 - The client is not one Prism built, or not a plain `PendingRequest`.
 - The client sends to a base URL other than the provider's own, for example a subclass routing through a gateway.
+- The client uses the `auth` client option (basic or digest auth). The transport applies it outside the headers Prism compares, so a resource created with it could never be confirmed and reused. Pass the credential as a header instead.
+- The request has a `withClientRetry()` callback (its third argument). The callback is handed the live client and can change its credential before a retry, so Prism neither references a stored resource for that request nor stores a new one. `withClientRetry()` without a callback keeps caching.
 
-Pass a credential as provider config or a client option instead.
+Pass a credential as provider config, a header or another client option instead.
 
-A resource is stored for reuse only if the create request that actually went out carried the same credential and endpoint as the client had when Prism began creating the resource, and the client still has them afterwards. Prism compares what was sent, not only what the client holds, so a listener or `beforeSending` callback that swaps the credential for one send and puts it back is caught. If a `withClientRetry()` callback runs during the create (a key pool switching keys, for example), that request still uses the new resource, but nothing is stored from that client: the callback can change the credential in ways Prism cannot see. A per-request header, query parameter or transport credential (a client certificate or a cookie) that the client was not built with also means nothing is stored.
+A resource is stored for reuse only if the create request that actually went out carried the same credential and endpoint as the client had when Prism began creating the resource, and the client still has them afterwards. Prism compares what was sent, not only what the client holds, so a listener or `beforeSending` callback that swaps the credential for one send and puts it back is caught. A per-request header, query parameter or transport credential (a client certificate or a cookie) that the client was not built with also means nothing is stored.
 
 Prism supports Gemini prompt caching, though due to Gemini requiring you first upload the cached content, it works a little differently to other providers.
 

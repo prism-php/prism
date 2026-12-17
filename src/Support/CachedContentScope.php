@@ -31,8 +31,11 @@ use WeakReference;
  * identity (timeouts, error handling, tracing and content negotiation), and
  * when an option cannot be read as plain data (a cookie jar, a custom handler,
  * a closure), when global HTTP middleware is registered (it can add a
- * credential this class never sees), or when the endpoint is unknown, there is
- * no key at all and the caller derives no resource. A
+ * credential this class never sees), when the client uses the `auth` option
+ * (applied by the transport, outside the headers a create is checked
+ * against), when a caller's retry callback can change the client between
+ * attempts, or when the endpoint is unknown, there is no key at all and the
+ * caller derives no resource. A
  * credential this class has never heard of therefore costs a resource write,
  * never another tenant's handle.
  *
@@ -114,6 +117,9 @@ class CachedContentScope
     /** @var WeakMap<PendingRequest, true>|null clients a caller's retry callback has been handed */
     protected static ?WeakMap $exposed = null;
 
+    /** @var WeakMap<Closure, true>|null retry predicates Prism built that run no caller code */
+    protected static ?WeakMap $ownRetryPredicates = null;
+
     /**
      * Records the state of a client as Prism built it, beyond its options:
      * its middleware and beforeSending callbacks. A client with no record, or
@@ -167,6 +173,24 @@ class CachedContentScope
         }
 
         static::$exposed[$client] = true;
+    }
+
+    /**
+     * Records a retry predicate Prism built that runs no caller code and never
+     * sees the client. Any other retry predicate on a client means caller code
+     * can change the client between attempts, so that client derives no key.
+     */
+    public static function ownRetryPredicate(Closure $predicate): Closure
+    {
+        if (! static::$ownRetryPredicates instanceof WeakMap) {
+            /** @var WeakMap<Closure, true> $fresh */
+            $fresh = new WeakMap;
+            static::$ownRetryPredicates = $fresh;
+        }
+
+        static::$ownRetryPredicates[$predicate] = true;
+
+        return $predicate;
     }
 
     /**
@@ -228,6 +252,20 @@ class CachedContentScope
         // So can middleware or a beforeSending callback added to this client
         // after Prism built it, for example by a provider subclass.
         if (static::carriesUnreadHooks($client)) {
+            return null;
+        }
+
+        // A retry predicate that runs caller code is handed the live client
+        // between attempts and can change its credential, so a handle looked
+        // up or created now could be sent, on a retry, by another credential.
+        if (static::runsCallerRetryCode($client)) {
+            return null;
+        }
+
+        // Basic and digest auth are applied by the transport, outside the
+        // headers this class compares, so a create sent with them could never
+        // be confirmed and stored. Such a client derives no resource at all.
+        if (array_key_exists('auth', $client->getOptions())) {
             return null;
         }
 
@@ -314,15 +352,16 @@ class CachedContentScope
             return false;
         }
 
-        $heldQuery = $held['query'] ?? [];
+        // Compared as the raw query string, built from the held value exactly
+        // as Guzzle builds it: byte for byte, never as parsed values, which
+        // can compare equal while being sent differently.
+        $heldQuery = $held['query'] ?? '';
 
-        if (is_string($heldQuery)) {
-            parse_str($heldQuery, $heldQuery);
+        if (is_array($heldQuery)) {
+            $heldQuery = http_build_query($heldQuery, '', '&', PHP_QUERY_RFC3986);
         }
 
-        parse_str($request->getUri()->getQuery(), $sentQuery);
-
-        if (! is_array($heldQuery) || $heldQuery != $sentQuery) {
+        if (! is_string($heldQuery) || $heldQuery !== $request->getUri()->getQuery()) {
             return false;
         }
 
@@ -356,6 +395,29 @@ class CachedContentScope
         }
 
         return true;
+    }
+
+    /**
+     * Whether the client carries a retry predicate other than one Prism built
+     * that runs no caller code, or one has already been handed the client.
+     */
+    protected static function runsCallerRetryCode(PendingRequest $client): bool
+    {
+        if (static::$exposed instanceof WeakMap && isset(static::$exposed[$client])) {
+            return true;
+        }
+
+        try {
+            $predicate = (new ReflectionProperty(PendingRequest::class, 'retryWhenCallback'))->getValue($client);
+        } catch (ReflectionException) {
+            return true;
+        }
+
+        if ($predicate === null) {
+            return false;
+        }
+
+        return ! ($predicate instanceof Closure && static::$ownRetryPredicates instanceof WeakMap && isset(static::$ownRetryPredicates[$predicate]));
     }
 
     protected static function sendsTo(PendingRequest $client, string $baseUrl): bool
