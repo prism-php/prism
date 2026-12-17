@@ -110,12 +110,21 @@ final class PropGen
 
     public function chance(float $p): bool
     {
-        return $this->r->getFloat(0, 1) < $p;
+        // getInt() only: getFloat() needs PHP 8.3.
+        return $this->r->getInt(0, 999_999) / 1_000_000 < $p;
     }
 
     public function token(int $min = 8, int $max = 40): string
     {
-        return $this->r->getBytesFromString('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', $this->int($min, $max));
+        // getInt() only: getBytesFromString() needs PHP 8.3.
+        $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+        $token = '';
+
+        for ($n = $this->int($min, $max); $n > 0; $n--) {
+            $token .= $alphabet[$this->r->getInt(0, 63)];
+        }
+
+        return $token;
     }
 
     /** A value that differs from $s, by an encoding or homoglyph variant or a plain edit. */
