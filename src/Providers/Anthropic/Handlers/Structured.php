@@ -133,6 +133,7 @@ class Structured
         $customToolCalls = $this->filterCustomToolCalls($toolCalls);
         $hasPendingToolCalls = false;
         $approvalRequests = [];
+        $this->refuseUnsendableStep($this->request, $customToolCalls, stepAdded: true);
         $toolResults = $this->callToolsWithPending($this->request->tools(), $customToolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->attachApprovalRequests($approvalRequests, $tempResponse, $toolCalls);
@@ -149,6 +150,7 @@ class Structured
         $customToolCalls = $this->filterCustomToolCalls($toolCalls);
         $hasPendingToolCalls = false;
         $approvalRequests = [];
+        $this->refuseUnsendableStep($this->request, $customToolCalls, stepAdded: true);
         $toolResults = $this->callToolsWithPending($this->request->tools(), $customToolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->attachApprovalRequests($approvalRequests, $tempResponse, $toolCalls);

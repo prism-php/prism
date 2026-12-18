@@ -100,6 +100,7 @@ class Structured
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
+        $this->refuseUnsendableStep($request, $toolCalls, stepAdded: true);
         $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         if ($approvalRequests !== []) {

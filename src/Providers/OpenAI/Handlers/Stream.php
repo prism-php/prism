@@ -633,6 +633,7 @@ class Stream
         $mappedToolCalls = $this->mapToolCalls($this->state->completedToolCalls());
         $toolResults = [];
         $hasPendingToolCalls = false;
+        $this->refuseUnsendableStep($request, $mappedToolCalls, stepAdded: false);
         yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
 
         if ($hasPendingToolCalls) {

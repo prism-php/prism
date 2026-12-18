@@ -14,6 +14,12 @@ class PrismException extends Exception implements JsonSerializable
 {
     private ?StreamFailureUsage $streamFailureUsage = null;
 
+    public ?int $httpStatus = null;
+
+    public ?string $responseBody = null;
+
+    private ?string $stableCode = null;
+
     public function streamFailureUsage(): ?StreamFailureUsage
     {
         return $this->streamFailureUsage;
@@ -42,10 +48,6 @@ class PrismException extends Exception implements JsonSerializable
 
         return [...$public, ...($this->streamFailureUsage instanceof StreamFailureUsage ? ['failure_usage' => $this->streamFailureUsage->toArray()] : [])];
     }
-
-    public ?int $httpStatus = null;
-
-    public ?string $responseBody = null;
 
     public static function promptOrMessages(): self
     {
@@ -78,10 +80,77 @@ class PrismException extends Exception implements JsonSerializable
 
     public static function malformedToolCallArguments(string $toolName, Throwable $previous): self
     {
-        return new self(
+        return (new self(
             sprintf('Tool call arguments for tool %s are not valid JSON', $toolName),
             previous: $previous
-        );
+        ))->withErrorCode('malformed_tool_call_arguments');
+    }
+
+    /**
+     * Something other than a message this request can send, where only such
+     * a message may be: anything but a system message among the system
+     * prompts, or a message the provider has no way to carry.
+     */
+    public static function unknownMessageType(string $what): self
+    {
+        return (new self(sprintf('Cannot send %s.', $what)))->withErrorCode('unknown_message_type');
+    }
+
+    /** Names no id. */
+    public static function invalidToolCallId(): self
+    {
+        return (new self(
+            'A tool call or tool result in this request has an id that is not a well-formed, '
+            .'non-empty string, so it could not be paired.'
+        ))->withErrorCode('invalid_tool_call_id');
+    }
+
+    /** Names no id, argument or content. */
+    public static function duplicateToolCallId(): self
+    {
+        return (new self(
+            'Two tool calls or two tool results in this request would be sent with the same id, '
+            .'so they could not be told apart.'
+        ))->withErrorCode('duplicate_tool_call_id');
+    }
+
+    public static function unresolvedToolResult(): self
+    {
+        return (new self(
+            'A tool result in this request does not name exactly one tool call of the turn it '
+            .'answers, so it could not be sent under that call.'
+        ))->withErrorCode('unresolved_tool_result');
+    }
+
+    /** Names no field or value. */
+    public static function reservedMessageAttribute(): self
+    {
+        return (new self(
+            "A user message's additional attributes may not set its role, content, type or "
+            .'tool-call fields, or use a key holding a control character, a bidirectional control or a line or paragraph separator.'
+        ))->withErrorCode('reserved_message_attribute');
+    }
+
+    public static function unreplayableStoredContent(): self
+    {
+        return (new self(
+            'Stored provider content in this request could be read as something other than what '
+            .'was checked (a key differing from another only in case or form, a type that is not '
+            .'one plain lower-case name, or a block or item that does not belong where it is), so '
+            .'it was not sent.'
+        ))->withErrorCode('unreplayable_stored_content');
+    }
+
+    /**
+     * The stable code of a refusal, or null: the same string the TypeScript
+     * and Python ports carry (`invalid_tool_call_id`, ...). A METHOD, as on
+     * `PrismUrlRefused` and `PrismRunException`, which narrow it to a string:
+     * `Exception::$code` is an int. See prism-parity
+     * `docs/decisions/0004-error-codes.md`.
+     */
+    public function code(): ?string
+    {
+        return $this->stableCode;
     }
 
     public static function toolCallArgumentsNotAnObject(string $toolName): self
@@ -160,5 +229,12 @@ class PrismException extends Exception implements JsonSerializable
             ucfirst($method),
             $provider,
         ));
+    }
+
+    protected function withErrorCode(string $code): static
+    {
+        $this->stableCode = $code;
+
+        return $this;
     }
 }

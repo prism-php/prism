@@ -20,6 +20,8 @@ use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\ConcurrentToolFailure;
+use Prism\Prism\Support\ReplayGuards;
+use Prism\Prism\Support\ReplayPreflight;
 use Prism\Prism\Support\ToolResultClassifier;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
@@ -174,6 +176,8 @@ trait CallsTools
     protected function yieldToolEvents(array $tools, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls, bool $filterPending): Generator
     {
         $approvalRequiredToolCalls = [];
+
+        ReplayGuards::step($toolCalls);
 
         if ($this->malformedCallWithholdsStep($tools, $toolCalls)) {
             yield from $this->refuseStep($toolCalls, $messageId, $toolResults);
@@ -377,10 +381,75 @@ trait CallsTools
     }
 
     /**
+     * A new step's tool calls, checked against the request they will be sent
+     * in before any of them runs: the step and a result for each call are
+     * added to a copy of the request, and the provider's request is built
+     * from it (see ReplayPreflight). Nothing runs and nothing is sent.
+     *
+     * The handler says whether the request already ends with the step: one
+     * that appends the step before its tools run passes true, one that
+     * appends it after passes false. It is never inferred from the ids, which
+     * a stored turn can share with the step.
+     *
+     * @param  array<array-key, ToolCall>  $toolCalls
+     *
+     * @throws PrismException
+     */
+    protected function refuseUnsendableStep(StructuredRequest|TextRequest $request, array $toolCalls, bool $stepAdded): void
+    {
+        $future = clone $request;
+
+        if (! $stepAdded) {
+            $future->addMessage(new AssistantMessage('', array_values($toolCalls)));
+        }
+
+        $future->addMessage(new ToolResultMessage(array_values(array_map(
+            self::placeholderResult(...),
+            $toolCalls,
+        ))));
+
+        ReplayPreflight::check(static::class, $future);
+    }
+
+    protected static function placeholderResult(ToolCall $call): ToolResult
+    {
+        return new ToolResult($call->id, $call->name, $call->argumentsForResult(), '', $call->resultId);
+    }
+
+    /**
+     * @param  array<int, mixed>  $messages
+     */
+    protected static function carriesApprovalResponses(array $messages): bool
+    {
+        foreach ($messages as $message) {
+            if ($message instanceof ToolResultMessage && $message->toolApprovalResponses !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @return Generator<ToolResultEvent|ArtifactEvent>
      */
-    protected function resolveToolApprovalsAndYieldEvents(StructuredRequest|TextRequest $request, string $messageId): Generator
+    protected function resolveToolApprovalsAndYieldEvents(StructuredRequest|TextRequest $request, string $messageId, bool $execute = true): Generator
     {
+        // A resume the provider would refuse runs nothing. It is rehearsed
+        // first on a copy: every call that will get a result gets an empty one,
+        // placed where the resume puts it, and the provider's request is built
+        // from that copy. A refusal comes before any approved tool executes,
+        // so it never follows a side effect and a retry cannot repeat one.
+        if ($execute && self::carriesApprovalResponses($request->messages())) {
+            $future = clone $request;
+
+            foreach ($this->resolveToolApprovalsAndYieldEvents($future, $messageId, false) as $rehearsed) {
+                // A rehearsal reports nothing.
+            }
+
+            ReplayPreflight::check(static::class, $future);
+        }
+
         // Decisions apply to ONE step: the newest with tool calls. Every
         // earlier step's open gated calls are closed first, as denied.
         yield from $this->denyReplacedSteps($request, $messageId);
@@ -492,6 +561,12 @@ trait CallsTools
                 $approval = new ToolApprovalResponse($approvalId ?? EventID::generate('apr'), false, 'No approval response provided');
             }
 
+            if ($approval->approved && ! $execute) {
+                $approvalResolvedToolResults[] = self::placeholderResult($toolCall);
+
+                continue;
+            }
+
             if ($approval->approved) {
                 $tool = $toolsByName->get($toolCall->name);
                 $withoutArguments = new ToolCall($toolCall->id, $toolCall->name, [], $toolCall->resultId, $toolCall->reasoningId, $toolCall->reasoningSummary);
@@ -552,18 +627,27 @@ trait CallsTools
             return;
         }
 
-        if ($toolMessageIndexes !== []) {
-            $request->setMessages(array_values(array_filter(
-                $messages,
-                fn (int $index): bool => ! in_array($index, $toolMessageIndexes, true),
-                ARRAY_FILTER_USE_KEY,
-            )));
+        // The step's results go directly after the step, as one message,
+        // wherever its decisions arrived: a result answers the turn it
+        // follows, and a message between them would leave it answering none.
+        $rebuilt = [];
+
+        foreach ($messages as $index => $message) {
+            if (in_array($index, $toolMessageIndexes, true)) {
+                continue;
+            }
+
+            $rebuilt[] = $message;
+
+            if ($index === $assistantMessageIndex) {
+                $rebuilt[] = new ToolResultMessage(
+                    array_merge($toolMessage->toolResults, $approvalResolvedToolResults),
+                    $toolMessage->toolApprovalResponses,
+                );
+            }
         }
 
-        $request->addMessage(new ToolResultMessage(
-            array_merge($toolMessage->toolResults, $approvalResolvedToolResults),
-            $toolMessage->toolApprovalResponses,
-        ));
+        $request->setMessages($rebuilt);
     }
 
     /**
@@ -626,13 +710,11 @@ trait CallsTools
         foreach (array_slice($steps, 0, -1) as $position => $stepIndex) {
             /** @var AssistantMessage $step */
             $step = $messages[$stepIndex];
-            $segment = [];
             $results = [];
 
             // This step's segment: its results, up to the next step.
             for ($i = $stepIndex + 1; $i < $steps[$position + 1]; $i++) {
                 if ($messages[$i] instanceof ToolResultMessage) {
-                    $segment[] = $i;
                     $results = [...$results, ...$messages[$i]->toolResults];
                 }
             }
@@ -675,11 +757,13 @@ trait CallsTools
 
             $changed = true;
 
-            if ($segment !== []) {
-                $last = $segment[array_key_last($segment)];
+            // With the step's results directly after it: a result answers
+            // the turn it follows, so one placed past another message would
+            // answer none.
+            if (($messages[$stepIndex + 1] ?? null) instanceof ToolResultMessage) {
                 /** @var ToolResultMessage $existing */
-                $existing = $messages[$last];
-                $messages[$last] = new ToolResultMessage([...$existing->toolResults, ...$denials], $existing->toolApprovalResponses);
+                $existing = $messages[$stepIndex + 1];
+                $messages[$stepIndex + 1] = new ToolResultMessage([...$existing->toolResults, ...$denials], $existing->toolApprovalResponses);
             } else {
                 $insertAfter[$stepIndex] = new ToolResultMessage($denials);
             }

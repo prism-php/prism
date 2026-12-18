@@ -33,6 +33,7 @@ use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
+use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -496,10 +497,14 @@ class Stream
      */
     protected function mapToolCalls(array $toolCalls): array
     {
-        return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id') ?? '',
+        // Ollama sends no id on most versions, and none goes back on its wire.
+        // A call without one is named by its position in the response, so
+        // every read of one response agrees and no two calls of a turn share
+        // an id their results could not be told apart by.
+        return array_map(fn (array $toolCall, int|string $position): ToolCall => new ToolCall(
+            id: ToolCallId::resolve(is_string($id = data_get($toolCall, 'id')) ? $id : null, 'ollama', fn (): string => 'call_'.$position),
             name: data_get($toolCall, 'name') ?? '',
             arguments: data_get($toolCall, 'arguments'),
-        ), $toolCalls);
+        ), $toolCalls, array_keys($toolCalls));
     }
 }

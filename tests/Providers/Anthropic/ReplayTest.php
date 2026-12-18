@@ -294,7 +294,7 @@ describe('stored message compatibility', function (): void {
     });
 
     it('puts assistant cache_control on the last cacheable replayed block', function (): void {
-        $message = (new AssistantMessage('', [], [
+        $message = (new AssistantMessage('', [new ToolCall('toolu_1', 'get_weather', [])], [
             'content_blocks' => [
                 ['type' => 'text', 'text' => 'Looking it up.'],
                 ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'get_weather', 'input' => []],

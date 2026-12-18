@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Perplexity\Maps;
 
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 
 /**
@@ -44,13 +46,24 @@ class InputMapper
                 continue;
             }
 
+            // Tool calls and tool results have no Agent API equivalent: its
+            // tools run server-side. Sent without them, the conversation would
+            // tell the model a different history from the one the caller
+            // passed (a call it made, and what came of it, gone), so it is
+            // refused rather than quietly shortened, as withTools() is.
             if ($message instanceof AssistantMessage) {
+                if ($message->toolCalls !== []) {
+                    throw PrismException::unknownMessageType('an assistant message with tool calls to Perplexity, which has no client tool calls');
+                }
+
                 $items[] = ['role' => 'assistant', 'content' => $message->content];
+
+                continue;
             }
 
-            // Tool result messages have no Agent API equivalent: its tools run
-            // server-side, so there is no client-side result to hand back.
-            // Dropping them here is correct rather than lossy.
+            if ($message instanceof ToolResultMessage && $message->toolResults !== []) {
+                throw PrismException::unknownMessageType('a tool result message to Perplexity, which has no client tool calls');
+            }
         }
 
         if ($items === []) {

@@ -103,6 +103,7 @@ class Text
     {
         $hasPendingToolCalls = false;
         $approvalRequests = [];
+        $this->refuseUnsendableStep($this->request, $this->tempResponse->toolCalls, stepAdded: false);
         $toolResults = $this->callToolsWithPending($this->request->tools(), $this->tempResponse->toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($toolResults, $approvalRequests);
