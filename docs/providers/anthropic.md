@@ -219,11 +219,11 @@ Prism::text()
 ### Manual thinking (legacy)
 
 > [!WARNING]
-> Manual thinking with `enabled` and a token budget is deprecated on Claude 4.6 and rejected by the 5.x models. Use adaptive thinking instead. Use the Opus 4.5 example only while that model remains available; consult [model retirement dates](https://platform.claude.com/docs/en/about-claude/model-deprecations).
+> Manual thinking with `enabled` and a token budget is rejected by the current Claude models. Use adaptive thinking instead. These examples apply only to a model your account can still reach that accepts a token budget; consult [model retirement dates](https://platform.claude.com/docs/en/about-claude/model-deprecations).
 
 ```php
 Prism::text()
-    ->using('anthropic', 'claude-opus-4-5-20251101')
+    ->using('anthropic', $legacyBudgetModel)
     ->withMaxTokens(4096)
     ->withPrompt('What is the meaning of life, the universe and everything in popular fiction?')
     ->withProviderOptions(['thinking' => ['enabled' => true]])
@@ -236,7 +236,7 @@ You can override the config (or its default) using `withProviderOptions`:
 
 ```php
 Prism::text()
-    ->using('anthropic', 'claude-opus-4-5-20251101')
+    ->using('anthropic', $legacyBudgetModel)
     ->withMaxTokens(4096)
     ->withPrompt('What is the meaning of life, the universe and everything in popular fiction?')
     ->withProviderOptions([
@@ -442,12 +442,12 @@ $response = Prism::text()
     ->withPrompt($prompt)
     ->withProviderOptions([
         'fallbacks' => 'default',
-        // or: 'fallbacks' => [['model' => 'claude-opus-4-8']],
+        // or: 'fallbacks' => [['model' => 'claude-sonnet-5-5']],
     ])
     ->asText();
 
 $response->meta->model;                            // the model that served the response
-$response->additionalContent['fallbacks'];         // [['from' => 'claude-opus-5-5', 'to' => 'claude-opus-4-8']]
+$response->additionalContent['fallbacks'];         // [['from' => 'claude-opus-5-5', 'to' => 'claude-sonnet-5-5']]
 $response->additionalContent['usage_iterations'];  // one entry per attempt, with its own model
 ```
 
