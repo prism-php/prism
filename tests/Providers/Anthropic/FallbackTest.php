@@ -11,6 +11,7 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Providers\Anthropic\Maps\MessageMap;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
+use Prism\Prism\ValueObjects\ToolCall;
 use Tests\Fixtures\FixtureResponse;
 
 beforeEach(function (): void {
@@ -167,7 +168,8 @@ describe('fallback echo projection', function (): void {
             ['type' => 'tool_use', 'id' => 'toolu_served', 'name' => 'get_weather', 'input' => ['city' => 'Paris']],
         ];
 
-        $mapped = MessageMap::map([new AssistantMessage('', [], ['content_blocks' => $blocks])]);
+        // The served tool_use is the step's tool call; the declined ones are not.
+        $mapped = MessageMap::map([new AssistantMessage('', [new ToolCall('toolu_served', 'get_weather', ['city' => 'Paris'])], ['content_blocks' => $blocks])]);
 
         expect($mapped[0]['content'])->toBe([
             $blocks[0],
@@ -189,6 +191,6 @@ describe('fallback echo projection', function (): void {
             ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'get_weather', 'input' => ['city' => 'Paris']],
         ];
 
-        expect(MessageMap::map([new AssistantMessage('', [], ['content_blocks' => $blocks])])[0]['content'])->toBe($blocks);
+        expect(MessageMap::map([new AssistantMessage('', [new ToolCall('toolu_1', 'get_weather', ['city' => 'Paris'])], ['content_blocks' => $blocks])])[0]['content'])->toBe($blocks);
     });
 });

@@ -17,6 +17,9 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismProviderOverloadedException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Exceptions\PrismRequestTooLargeException;
+use Prism\Prism\Models\Listing;
+use Prism\Prism\Models\ListModelsRequest;
+use Prism\Prism\Models\Model;
 use Prism\Prism\Providers\Groq\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\Groq\Handlers\Audio;
 use Prism\Prism\Providers\Groq\Handlers\Stream;
@@ -24,6 +27,7 @@ use Prism\Prism\Providers\Groq\Handlers\Structured;
 use Prism\Prism\Providers\Groq\Handlers\Text;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\Events\StreamEvent;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Text\Request as TextRequest;
@@ -37,6 +41,15 @@ class Groq extends Provider
         #[\SensitiveParameter] public readonly string $apiKey,
         public readonly string $url,
     ) {}
+
+    /** @return list<Model> */
+    #[\Override]
+    public function listModels(?ListModelsRequest $request = null): array
+    {
+        $request ??= new ListModelsRequest;
+
+        return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all();
+    }
 
     #[\Override]
     public function text(TextRequest $request): TextResponse
@@ -116,7 +129,7 @@ class Groq extends Provider
         return $this->baseClient()
             ->when($this->apiKey, fn ($client) => $client->withToken($this->apiKey))
             ->withOptions($options)
-            ->when($retry !== [], fn ($client) => $client->retry(...$retry))
+            ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($baseUrl ?? $this->url);
     }
 }

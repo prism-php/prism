@@ -18,6 +18,9 @@ use Prism\Prism\Exceptions\PrismProviderOverloadedException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Images\Request as ImagesRequest;
 use Prism\Prism\Images\Response as ImagesResponse;
+use Prism\Prism\Models\Listing;
+use Prism\Prism\Models\ListModelsRequest;
+use Prism\Prism\Models\Model;
 use Prism\Prism\Providers\Gemini\Concerns\ProcessesRateLimits;
 use Prism\Prism\Providers\Gemini\Handlers\Audio;
 use Prism\Prism\Providers\Gemini\Handlers\Cache;
@@ -28,6 +31,7 @@ use Prism\Prism\Providers\Gemini\Handlers\Structured;
 use Prism\Prism\Providers\Gemini\Handlers\Text;
 use Prism\Prism\Providers\Gemini\ValueObjects\GeminiCachedObject;
 use Prism\Prism\Providers\Provider;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Text\Request as TextRequest;
@@ -44,12 +48,22 @@ class Gemini extends Provider
         public readonly string $url,
     ) {}
 
+    /** @return list<Model> */
+    #[\Override]
+    public function listModels(?ListModelsRequest $request = null): array
+    {
+        $request ??= new ListModelsRequest;
+
+        return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all('gemini', endpoint: rtrim($this->url, '/'));
+    }
+
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
         $handler = new Text(
             $this->client($request->clientOptions(), $request->clientRetry()),
-            $this->apiKey
+            $this->apiKey,
+            $this->url,
         );
 
         return $handler->handle($request);
@@ -58,10 +72,10 @@ class Gemini extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
-        $handler = new Structured($this->client(
-            $request->clientOptions(),
-            $request->clientRetry()
-        ));
+        $handler = new Structured(
+            $this->client($request->clientOptions(), $request->clientRetry()),
+            $this->url,
+        );
 
         return $handler->handle($request);
     }
@@ -104,7 +118,8 @@ class Gemini extends Provider
     {
         $handler = new Stream(
             $this->client($request->clientOptions(), $request->clientRetry()),
-            $this->apiKey
+            $this->apiKey,
+            $this->url,
         );
 
         return $handler->handle($request);
@@ -180,7 +195,7 @@ class Gemini extends Provider
                 'x-goog-api-key' => $this->apiKey,
             ])
             ->withOptions($options)
-            ->when($retry !== [], fn ($client) => $client->retry(...$retry))
+            ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($baseUrl ?? $this->url);
     }
 }

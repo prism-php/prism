@@ -24,6 +24,7 @@ use Prism\Prism\Tool as PrismTool;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\ValueObjects\Usage;
 use Tests\Fixtures\FixtureResponse;
@@ -165,7 +166,10 @@ describe('text output items', function (): void {
 
         $restored = array_map(fn (array $message): UserMessage|AssistantMessage|ToolResultMessage => match ($message['type']) {
             'user' => new UserMessage($message['content']),
-            'assistant' => new AssistantMessage($message['content'], [], $message['additional_content']),
+            'assistant' => new AssistantMessage($message['content'], array_map(
+                fn (array $call): ToolCall => new ToolCall($call['id'], $call['name'], $call['arguments'], $call['result_id'], $call['reasoning_id'], $call['reasoning_summary']),
+                $message['tool_calls'],
+            ), $message['additional_content']),
             'tool_result' => new ToolResultMessage(array_map(
                 fn (array $result): ToolResult => new ToolResult(
                     $result['tool_call_id'], $result['tool_name'], $result['args'], $result['result'], $result['tool_call_result_id'],
@@ -731,6 +735,9 @@ describe('usage buckets', function (): void {
             'cache_write_input_tokens' => 1500,
             'cache_read_input_tokens' => 3000,
             'thought_tokens' => 250,
+            'cost' => null,
+            'cache_write_5m_input_tokens' => null,
+            'cache_write_1h_input_tokens' => null,
         ]);
     })->with([
         'text' => ['gpt6-text-cache-write-1.json', 'text'],

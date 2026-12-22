@@ -22,6 +22,12 @@ class MessageMap
     protected array $mappedMessages = [];
 
     /**
+     * Additional content sent back on an assistant turn: the reasoning DeepSeek
+     * returned, and the prefix flag of a prefix completion.
+     */
+    public const REPLAYED_ADDITIONAL_CONTENT = ['reasoning_content', 'prefix'];
+
+    /**
      * @param  array<int, Message>  $messages
      * @param  SystemMessage[]  $systemPrompts
      */
@@ -98,14 +104,18 @@ class MessageMap
             'type' => 'function',
             'function' => [
                 'name' => $toolCall->name,
-                'arguments' => json_encode($toolCall->arguments() ?: (object) []),
+                'arguments' => $toolCall->argumentsAsJson(),
             ],
         ], $message->toolCalls);
 
-        $this->mappedMessages[] = self::withoutEmptyValues(array_merge([
+        // Only the fields DeepSeek reads back on an assistant turn. Stored
+        // content merged over the message could rewrite its role, its content
+        // or its tool calls, none of which any check here would have seen.
+        $this->mappedMessages[] = self::withoutEmptyValues([
             'role' => 'assistant',
             'content' => $message->content,
             'tool_calls' => $toolCalls,
-        ], $message->additionalContent));
+            ...array_intersect_key($message->additionalContent, array_flip(self::REPLAYED_ADDITIONAL_CONTENT)),
+        ]);
     }
 }

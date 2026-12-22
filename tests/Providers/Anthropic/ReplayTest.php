@@ -260,10 +260,12 @@ describe('stored message compatibility', function (): void {
             new ToolResultMessage([new ToolResult('toolu_1', 'get_weather', ['city' => 'Paris'], '20°C')]),
         ]);
 
-        expect($mapped[1]['content'])->toBe([
+        // Tool input is mapped as an object so an empty input still encodes as
+        // `{}`; compare the wire form.
+        expect(json_encode($mapped[1]['content']))->toBe(json_encode([
             ['type' => 'thinking', 'thinking' => '', 'signature' => 'sig-legacy'],
             ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'get_weather', 'input' => ['city' => 'Paris']],
-        ]);
+        ]));
     });
 
     it('prefers content_blocks over thinking_blocks over the legacy pair', function (): void {
@@ -292,7 +294,7 @@ describe('stored message compatibility', function (): void {
     });
 
     it('puts assistant cache_control on the last cacheable replayed block', function (): void {
-        $message = (new AssistantMessage('', [], [
+        $message = (new AssistantMessage('', [new ToolCall('toolu_1', 'get_weather', [])], [
             'content_blocks' => [
                 ['type' => 'text', 'text' => 'Looking it up.'],
                 ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'get_weather', 'input' => []],
