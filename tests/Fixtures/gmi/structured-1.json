@@ -1,0 +1,24 @@
+{
+  "id": "chatcmpl-3c4d5e6f7a8b49c0d1e2f3a4b5c6d7e8",
+  "object": "chat.completion",
+  "created": 1766491200,
+  "model": "deepseek-ai/DeepSeek-V4-Flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"weather\": \"75º\", \"game_time\": \"3pm\", \"coat_required\": false}",
+        "tool_calls": []
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 187,
+    "total_tokens": 213,
+    "completion_tokens": 26,
+    "prompt_tokens_details": null
+  }
+}

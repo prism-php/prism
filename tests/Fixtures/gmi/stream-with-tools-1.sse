@@ -1,0 +1,12 @@
+data: {"id":"chatcmpl-5e6f7a8b9c0d41e2f3a4b5c6d7e8f9a0","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-5e6f7a8b9c0d41e2f3a4b5c6d7e8f9a0","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-a1b2c3d4e5f60718","type":"function","function":{"name":"get_weather","arguments":""}}]},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-5e6f7a8b9c0d41e2f3a4b5c6d7e8f9a0","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"city\": "}}]},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-5e6f7a8b9c0d41e2f3a4b5c6d7e8f9a0","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Detroit\"}"}}]},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-5e6f7a8b9c0d41e2f3a4b5c6d7e8f9a0","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"content":""},"logprobs":null,"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":205,"total_tokens":226,"completion_tokens":21}}
+
+data: [DONE]
+

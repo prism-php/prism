@@ -1,0 +1,14 @@
+data: {"id":"chatcmpl-6f7a8b9c0d1e42f3a4b5c6d7e8f9a0b1","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-6f7a8b9c0d1e42f3a4b5c6d7e8f9a0b1","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"content":"The weather"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-6f7a8b9c0d1e42f3a4b5c6d7e8f9a0b1","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"content":" in Detroit"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-6f7a8b9c0d1e42f3a4b5c6d7e8f9a0b1","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"content":" will be 75°"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-6f7a8b9c0d1e42f3a4b5c6d7e8f9a0b1","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"content":" and sunny."},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-6f7a8b9c0d1e42f3a4b5c6d7e8f9a0b1","object":"chat.completion.chunk","created":1766491200,"model":"deepseek-ai/DeepSeek-V4-Flash","choices":[{"index":0,"delta":{"content":""},"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":247,"total_tokens":260,"completion_tokens":13}}
+
+data: [DONE]
+
