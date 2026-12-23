@@ -25,7 +25,7 @@ $response = Prism::text()
     ->asText();
 ```
 
-Some models you can try: `deepseek-ai/DeepSeek-V4-Flash`, `deepseek-ai/DeepSeek-V4-Pro`, `Qwen/Qwen3.8-Flash`, `moonshotai/Kimi-K2.6`, `zai-org/GLM-5.2-FP8` and `MiniMaxAI/MiniMax-M3`. Check the [GMI Cloud model library](https://www.gmicloud.ai/model-library) for the full, current list.
+Some models you can try: `deepseek-ai/DeepSeek-V4-Flash`, `deepseek-ai/DeepSeek-V4-Pro`, `Qwen/Qwen3.8-Flash`, `moonshotai/kimi-k3`, `zai-org/GLM-5.2-FP8` and `MiniMaxAI/MiniMax-M3`. Check the [GMI Cloud model library](https://www.gmicloud.ai/model-library) for the full, current list.
 
 ## Provider-specific options
 
@@ -44,7 +44,7 @@ $response = Prism::text()
 
 ## Reasoning
 
-Reasoning models such as DeepSeek V4, GLM-5 and Kimi K2 return their thinking in `reasoning_content`. Prism exposes it on the step's `additionalContent`, streams it as thinking events, and sends it back with the assistant's tool calls on the next step of a tool loop.
+Reasoning models such as DeepSeek V4, GLM-5 and Kimi K3 return their thinking in `reasoning_content`. Prism exposes it on the step's `additionalContent`, streams it as thinking events, and sends it back with the assistant's tool calls on the next step of a tool loop.
 
 ```php
 $response = Prism::text()
