@@ -1,0 +1,30 @@
+{
+  "id": "chatcmpl-0b9e8d7c6a5f4e3d2c1b0a9f8e7d6c5b",
+  "object": "chat.completion",
+  "created": 1766491200,
+  "model": "zai-org/GLM-5.2-FP8",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "4 * 8 = 32.",
+        "reasoning_content": "The user asks for 4 * 8. Four times eight is thirty-two, so the answer is 32.",
+        "tool_calls": []
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 120,
+    "total_tokens": 168,
+    "completion_tokens": 48,
+    "prompt_tokens_details": {
+      "cached_tokens": 96
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 31
+    }
+  }
+}

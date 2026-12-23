@@ -12,6 +12,7 @@ use Prism\Prism\Providers\Anthropic\Anthropic;
 use Prism\Prism\Providers\DeepSeek\DeepSeek;
 use Prism\Prism\Providers\ElevenLabs\ElevenLabs;
 use Prism\Prism\Providers\Gemini\Gemini;
+use Prism\Prism\Providers\GMI\GMI;
 use Prism\Prism\Providers\Groq\Groq;
 use Prism\Prism\Providers\Mistral\Mistral;
 use Prism\Prism\Providers\Ollama\Ollama;
@@ -126,6 +127,17 @@ class PrismManager
     protected function createDeepseekProvider(array $config): DeepSeek
     {
         return new DeepSeek(
+            apiKey: $config['api_key'] ?? '',
+            url: $config['url'] ?? '',
+        );
+    }
+
+    /**
+     * @param  array<string, string>  $config
+     */
+    protected function createGmiProvider(array $config): GMI
+    {
+        return new GMI(
             apiKey: $config['api_key'] ?? '',
             url: $config['url'] ?? '',
         );

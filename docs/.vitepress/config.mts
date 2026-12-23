@@ -196,6 +196,10 @@ export default defineConfig({
                 link: "/providers/gemini",
               },
               {
+                text: "GMI Cloud",
+                link: "/providers/gmi",
+              },
+              {
                 text: "Mistral",
                 link: "/providers/mistral",
               },

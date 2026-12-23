@@ -130,6 +130,12 @@ export default {
           tooLarge: Unsupported,
         },
         {
+          name: "GMI Cloud",
+          rateLimited: Supported,
+          overloaded: Unsupported,
+          tooLarge: Unsupported,
+        },
+        {
           name: "Groq",
           rateLimited: Supported,
           overloaded: Unsupported,

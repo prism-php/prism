@@ -45,6 +45,10 @@ return [
             'api_key' => env('DEEPSEEK_API_KEY', ''),
             'url' => env('DEEPSEEK_URL', 'https://api.deepseek.com/v1'),
         ],
+        'gmi' => [
+            'api_key' => env('GMI_API_KEY', ''),
+            'url' => env('GMI_URL', 'https://api.gmi-serving.com/v1'),
+        ],
         'elevenlabs' => [
             'api_key' => env('ELEVENLABS_API_KEY', ''),
             'url' => env('ELEVENLABS_URL', 'https://api.elevenlabs.io/v1/'),
