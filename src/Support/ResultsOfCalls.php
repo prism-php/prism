@@ -211,18 +211,6 @@ class ResultsOfCalls
         return [$calls, $results];
     }
 
-    /** @param  list<array{array-key, array-key, ToolCall}>  $calls */
-    protected function allAnswered(array $calls): bool
-    {
-        foreach ($calls as [$step, $index]) {
-            if (! isset($this->answered[$step][$index])) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     /**
      * The messages without these results. Each message keeps its place.
      *
@@ -239,6 +227,18 @@ class ResultsOfCalls
         }
 
         return $messages;
+    }
+
+    /** @param  list<array{array-key, array-key, ToolCall}>  $calls */
+    protected function allAnswered(array $calls): bool
+    {
+        foreach ($calls as [$step, $index]) {
+            if (! isset($this->answered[$step][$index])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

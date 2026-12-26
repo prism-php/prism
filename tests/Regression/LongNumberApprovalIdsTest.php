@@ -156,7 +156,7 @@ it('does not run a call that was denied under another form of the number in its 
 ]);
 
 it('does not run a call denied under the other form of its id where floats keep fewer digits', function (string $format, bool $askedAsText): void {
-    $kept = (string) ini_get('precision');
+    $kept = ini_get('precision');
     ini_set('precision', '10');
 
     try {

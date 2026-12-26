@@ -120,6 +120,16 @@ class StoredEntries
     }
 
     /**
+     * An approval id as it reads once it was a float, where it is a number.
+     * It is only ever compared with another id as that is stored, to hold a
+     * call, never to find the question of an approval.
+     */
+    public static function rounded(string $id): string
+    {
+        return is_numeric($id) ? (string) (float) $id : $id;
+    }
+
+    /**
      * @param  array<array-key, array<array-key, string>>  $asked  the approval ids of the questions before this entry, by plain(), and those of the newest ones about the calls with an id by a space and that id
      * @return list<mixed>
      */
@@ -154,16 +164,6 @@ class StoredEntries
     protected static function plain(string $id): string
     {
         return strtolower(preg_replace('/['.ToolCallIdText::ENDS.']+/u', '', $id) ?? $id);
-    }
-
-    /**
-     * An approval id as it reads once it was a float, where it is a number.
-     * It is only ever compared with another id as that is stored, to hold a
-     * call, never to find the question of an approval.
-     */
-    public static function rounded(string $id): string
-    {
-        return is_numeric($id) ? (string) (float) $id : $id;
     }
 
     /**

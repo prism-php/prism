@@ -701,13 +701,18 @@ trait CallsTools
         foreach ($assistantMessage->toolCalls as $index => $toolCall) {
             // A call answered by a result in this step's segment is done,
             // whatever its decision: it is not run and gets no other result.
-            // Without a gated call, only one that such a result can mean gets one.
-            if (isset($callsWithOwnResult[$index]) || (! $isAnyToolApprovalConfigured && ! isset($unsureCalls[$index]))) {
+            if (isset($callsWithOwnResult[$index])) {
                 continue;
             }
 
-            // So is one a request class shows with a result. One it leaves out
-            // is not run, and gets no result, which would answer no call there.
+            // Without a gated call, only one that a result of several calls can
+            // mean gets a result here.
+            if (! $isAnyToolApprovalConfigured && ! isset($unsureCalls[$index])) {
+                continue;
+            }
+
+            // A call a request class shows with a result is done too. One it leaves
+            // out is not run, and gets no result, which would answer no call there.
             if ($shown instanceof ShownStep && (! isset($shownAs[$index]) || isset($shownWithResult[$shownAs[$index]]))) {
                 continue;
             }

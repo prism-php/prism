@@ -58,8 +58,12 @@ class UnclearQuestion
         $reasons = [];
 
         foreach ([...array_map(fn (ToolApprovalRequest $question): array => [$question, $decisions, true], array_values($questions)), ...$elsewhere] as [$question, $answers, $isAbout]) {
+            if (! $isAbout) {
+                continue;
+            }
+
             // A question that names no call is about none, and so is the reason given to it.
-            if (! $isAbout || (ToolCallIds::isEmpty($question->toolCallId) && ! self::alike($question->toolCallId, $callId))) {
+            if (ToolCallIds::isEmpty($question->toolCallId) && ! self::alike($question->toolCallId, $callId)) {
                 continue;
             }
 

@@ -254,7 +254,7 @@ it('runs no unclear call behind results of two calls each, and refuses an approv
         ->and($sent['bodies'])->toHaveCount($code === null ? 1 : 0);
 
     foreach ($reads as $text) {
-        expect(substr_count($sent['bodies'][0], $text))->toBe(1, 'the model reads another text');
+        expect(substr_count($sent['bodies'][0], (string) $text))->toBe(1, 'the model reads another text');
     }
 })->with(['whole' => [false], 'streamed' => [true]])->with([
     'yes twice' => [[['c1', true, null], ['c1 ', true, null]], null, ['Not run: this call has more than one question, so it is not clear which answer belongs to it.']],

@@ -22,7 +22,7 @@ use Prism\Prism\ValueObjects\ToolResult;
 
 const HELD_NAMES_NO_CALL = 'Not run: a question or an answer stored for this step cannot be read, so it is not clear whether this call may run.';
 const HELD_TWO_QUESTIONS = 'Not run: this call has more than one question, so it is not clear which answer belongs to it.';
-const HELD_MAY_HAVE_RUN ='Tool call was interrupted, it may have run';
+const HELD_MAY_HAVE_RUN = 'Tool call was interrupted, it may have run';
 
 /** @return array{ran: list<string>, code: ?string, message: string, bodies: list<string>, stored: list<object>} */
 function heldSend(string $format, array $messages, bool $fails = false): array
@@ -387,7 +387,7 @@ function heldReads(array $sent): array
             } elseif ($type === 'tool_result') {
                 $reads[$step][] = $part['content'][0]['text'] ?? $part['content'];
             } elseif (isset($part['functionResponse'])) {
-                $reads[$step][] = json_decode($part['functionResponse']['response']['content'], true);
+                $reads[$step][] = json_decode((string) $part['functionResponse']['response']['content'], true);
             } elseif (($part['role'] ?? null) === 'tool') {
                 $reads[$step][] = $part['content'];
             }
