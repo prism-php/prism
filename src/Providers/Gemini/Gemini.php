@@ -29,11 +29,15 @@ use Prism\Prism\Providers\Gemini\Handlers\Images;
 use Prism\Prism\Providers\Gemini\Handlers\Stream;
 use Prism\Prism\Providers\Gemini\Handlers\Structured;
 use Prism\Prism\Providers\Gemini\Handlers\Text;
+use Prism\Prism\Providers\Gemini\Maps\MessageMap as GeminiMessageMap;
 use Prism\Prism\Providers\Gemini\ValueObjects\GeminiCachedObject;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\ConnectionErrors;
+use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -57,9 +61,21 @@ class Gemini extends Provider
         return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all('gemini', endpoint: rtrim($this->url, '/'));
     }
 
+    /**
+     * @internal Tells the request which key its wire format pairs a tool
+     * result by.
+     */
+    #[\Override]
+    public function markRequestFormat(TextRequest|StructuredRequest $request): void
+    {
+        $request->pairsToolResultsBy(ToolCallIds::pairingFor(GeminiMessageMap::class));
+    }
+
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        $this->markRequestFormat($request);
+
         $handler = new Text(
             $this->client($request->clientOptions(), $request->clientRetry()),
             $this->apiKey,
@@ -72,6 +88,8 @@ class Gemini extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        $this->markRequestFormat($request);
+
         $handler = new Structured(
             $this->client($request->clientOptions(), $request->clientRetry()),
             $this->url,
@@ -116,6 +134,8 @@ class Gemini extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        $this->markRequestFormat($request);
+
         $handler = new Stream(
             $this->client($request->clientOptions(), $request->clientRetry()),
             $this->apiKey,
@@ -165,7 +185,7 @@ class Gemini extends Provider
         );
 
         try {
-            return $handler->handle();
+            return ConnectionErrors::replaceFrom(class_basename($this), $handler->handle(...));
         } catch (RequestException $e) {
             $this->handleRequestException($model, $e);
         }
@@ -192,7 +212,7 @@ class Gemini extends Provider
     {
         return $this->baseClient()
             ->withHeaders([
-                'x-goog-api-key' => $this->apiKey,
+                'x-goog-api-key' => ProviderKey::clean($this->apiKey),
             ])
             ->withOptions($options)
             ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))

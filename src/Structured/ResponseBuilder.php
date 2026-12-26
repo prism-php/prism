@@ -29,6 +29,28 @@ readonly class ResponseBuilder
         return $this;
     }
 
+    /**
+     * For a run that ends at a step whose reply held its document beside tool
+     * calls. A text that is no document gives none, and no error: a tool may
+     * have run.
+     *
+     * @internal
+     */
+    public function keepDocument(): void
+    {
+        /** @var Step $step */
+        $step = $this->steps->last();
+
+        try {
+            $document = $this->decodeObject($step->text);
+        } catch (PrismStructuredDecodingException|\TypeError) {
+            return;
+        }
+
+        $this->steps->pop();
+        $this->addStep(new Step(...[...get_object_vars($step), 'structured' => $document]));
+    }
+
     public function toResponse(): Response
     {
         /** @var Step $finalStep */

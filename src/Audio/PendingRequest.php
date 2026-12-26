@@ -10,6 +10,7 @@ use Prism\Prism\Concerns\ConfiguresClient;
 use Prism\Prism\Concerns\ConfiguresModels;
 use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\ValueObjects\Media\Audio;
 
 class PendingRequest
@@ -42,7 +43,7 @@ class PendingRequest
         $request = $this->toTextToSpeechRequest();
 
         try {
-            return $this->provider->textToSpeech($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): AudioResponse => $this->provider->textToSpeech($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
         }
@@ -53,7 +54,7 @@ class PendingRequest
         $request = $this->toSpeechToTextRequest();
 
         try {
-            return $this->provider->speechToText($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): TextResponse => $this->provider->speechToText($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
         }
@@ -64,7 +65,7 @@ class PendingRequest
         $request = $this->toSpeechToTextRequest();
 
         try {
-            return $this->provider->speechToTextProviderId($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): ProviderIdResponse => $this->provider->speechToTextProviderId($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
         }
@@ -75,7 +76,7 @@ class PendingRequest
         $request = $this->toSpeechToTextAsyncRequest();
 
         try {
-            return $this->provider->speechToTextAsync($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): TextResponse => $this->provider->speechToTextAsync($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
         }

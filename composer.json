@@ -57,7 +57,8 @@
         "laravel/mcp": "^0.6.0|^1.0"
     },
     "conflict": {
-        "guzzlehttp/guzzle": "<7.19.1 || >=8.0 <8.8.1"
+        "guzzlehttp/guzzle": "<7.19.1 || >=8.0 <8.8.1",
+        "particle-academy/prism-harness": "<0.26.12"
     },
     "autoload-dev": {
         "psr-4": {

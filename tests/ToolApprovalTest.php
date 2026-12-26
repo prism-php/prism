@@ -70,9 +70,13 @@ function getResolvedToolResults(Request $request): array
 
 function approvalTextRequest(array $messages = [], array $tools = []): Request
 {
+    // Decisions resolved outside a handler are checked for the request's
+    // provider, so the request names one that can be determined.
+    config()->set('prism.providers.anthropic.api_key', 'test-key');
+
     return new Request(
         model: 'test-model',
-        providerKey: 'test',
+        providerKey: 'anthropic',
         systemPrompts: [],
         prompt: null,
         messages: $messages,
@@ -1411,7 +1415,7 @@ describe('callTools(): the path that cannot pause for a human', function (): voi
     it('refuses an approval-required or client-executed tool instead of running it', function (Closure $make): void {
         $ran = 0;
         /** @var Tool $tool */
-        $tool = $make(function () use (&$ran): string {
+        $tool = $make(function (string $path) use (&$ran): string {
             $ran++;
 
             return 'ran';
@@ -1429,10 +1433,25 @@ describe('callTools(): the path that cannot pause for a human', function (): voi
             ->using($handler)->requiresApproval()],
         'conditionally approval-required' => [fn (Closure $handler): Tool => (new Tool)->as('delete_file')->for('Delete')->withStringParameter('path', 'Path')
             ->using($handler)->requiresApproval(fn (array $arguments): bool => $arguments['path'] === 'a.txt')],
-        // No handler: using() would turn it back into a server tool.
+        // No handler: using() would turn it back into a server tool. So the
+        // count proves nothing in this row, only the exception does.
         'client-executed' => [fn (Closure $handler): Tool => (new Tool)->as('pick_file')->for('Pick')->withStringParameter('path', 'Path')
             ->clientExecuted()],
     ]);
+
+    it('runs the same tool when it needs no approval', function (): void {
+        $ran = 0;
+        $tool = (new Tool)->as('delete_file')->for('Delete')->withStringParameter('path', 'Path')
+            ->using(function (string $path) use (&$ran): string {
+                $ran++;
+
+                return 'ran';
+            });
+
+        (new ToolApprovalTestHandler)->callPlain([$tool], [new ToolCall(id: 'call-1', name: 'delete_file', arguments: ['path' => 'a.txt'])]);
+
+        expect($ran)->toBe(1);
+    });
 
     it('still runs an ordinary tool', function (): void {
         $tool = (new Tool)->as('read_file')->for('Read')->withStringParameter('path', 'Path')

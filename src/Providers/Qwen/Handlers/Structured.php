@@ -135,7 +135,7 @@ class Structured
                 id: data_get($data, 'request_id'),
                 model: $request->model(),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [],
             raw: $data,

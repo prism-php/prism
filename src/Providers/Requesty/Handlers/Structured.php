@@ -15,13 +15,16 @@ use Prism\Prism\Providers\Requesty\Concerns\BuildsRequestOptions;
 use Prism\Prism\Providers\Requesty\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Requesty\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\Requesty\Maps\MessageMap;
+use Prism\Prism\Streaming\ToolCallPieces;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
+use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\ValueObjects\Usage;
 
@@ -47,7 +50,9 @@ class Structured
 
         $this->validateResponse($data);
 
-        return match ($this->mapFinishReason($data)) {
+        $finishReason = $this->mapFinishReason($data);
+
+        return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
             // Unknown finish reasons resolve gracefully (prism-php/prism#996).
             default => $this->handleStop($data, $request),
@@ -99,11 +104,11 @@ class Structured
      */
     protected function handleToolCalls(array $data, Request $request): StructuredResponse
     {
-        $toolCalls = ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', []));
+        $toolCalls = ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages());
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
         $request = $request->addMessage(new AssistantMessage(
             data_get($data, 'choices.0.message.content') ?? '',
@@ -116,10 +121,14 @@ class Structured
 
         // The step ends with the assistant message and its results, as the
         // Anthropic handler's does, so a resume can start from its messages.
-        $this->addStep($data, $request, $toolResults);
+        $this->addStep($data, $request, $toolResults, toolCalls: $toolCalls);
 
         if (! $hasPendingToolCalls && $this->shouldContinue($request)) {
             return $this->handle($request);
+        }
+
+        if ($this->mapFinishReason($data) === FinishReason::Stop) {
+            $this->responseBuilder->keepDocument();
         }
 
         return $this->responseBuilder->toResponse();
@@ -154,12 +163,13 @@ class Structured
     /**
      * @param  array<string, mixed>  $data
      * @param  array<int, ToolResult>  $toolResults
+     * @param  array<int, ToolCall>|null  $toolCalls  the calls as received, ids given once
      */
-    protected function addStep(array $data, Request $request, array $toolResults = []): void
+    protected function addStep(array $data, Request $request, array $toolResults = [], ?array $toolCalls = null): void
     {
         $this->responseBuilder->addStep(new Step(
             text: data_get($data, 'choices.0.message.content') ?? '',
-            finishReason: $this->mapFinishReason($data),
+            finishReason: $toolCalls === null ? $this->mapFinishReason($data) : FinishReason::ToolCalls,
             usage: new Usage(
                 promptTokens: max(0, (int) data_get($data, 'usage.prompt_tokens', 0) - (int) data_get($data, 'usage.prompt_tokens_details.cached_tokens', 0)),
                 completionTokens: (int) data_get($data, 'usage.completion_tokens', 0),
@@ -169,10 +179,10 @@ class Structured
                 id: data_get($data, 'id', ''),
                 model: data_get($data, 'model', $request->model()),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [],
-            toolCalls: ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])),
+            toolCalls: $toolCalls ?? ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages()),
             providerToolCalls: [],
             toolResults: $toolResults,
             raw: $data,

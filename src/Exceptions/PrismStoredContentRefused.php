@@ -19,12 +19,21 @@ class PrismStoredContentRefused extends PrismException
 {
     public const CODE = 'unreplayable_stored_content';
 
-    public function __construct()
+    public function __construct(?string $message = null)
     {
-        parent::__construct(
+        parent::__construct($message ??
             'Stored provider content in this request holds a tool call that is not one of the '
             .'calls of its turn, or a block or item that does not belong where it is, so the '
-            .'request was not sent.'
+            .'request was not sent. To go on, rebuild that assistant message from its text, tool '
+            .'calls and approval requests, without its additional content.'
+        );
+    }
+
+    public static function inReply(): self
+    {
+        return new self(
+            'The reply holds a block or item that a later request could not send back, so it was '
+            .'refused and none of its tool calls ran.'
         );
     }
 

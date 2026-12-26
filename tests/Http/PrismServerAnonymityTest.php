@@ -6,6 +6,7 @@ namespace Tests\Http;
 
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Mockery;
 use Prism\Prism\Enums\FinishReason;
@@ -33,20 +34,22 @@ const ANON_ANTHROPIC_REQUESTED_MODEL = 'claude-leak-requested-7731';
 function anonProviderStrings(): array
 {
     return [
-        // Every provider value the fakes send carries LEAK~. A generated id is letters and digits, so it can spell
-        // LEAK (case-insensitively) by chance, but never with the tilde.
-        'LEAK~',
+        // Every provider value the fakes send carries LEAK. The needles are letters only, without the punctuation
+        // the provider puts around them, so a provider value that reaches the caller reduced to letters and digits
+        // (the only form a generated id can take) is still found. Generated ids are digits only inside these
+        // tests (see beforeEach), so no needle can appear in one by chance.
+        'LEAK',
         ANON_OPENAI_REQUESTED_MODEL,
         ANON_ANTHROPIC_REQUESTED_MODEL,
         'gpt-',
         'claude',
         'openai',
         'anthropic',
-        'toolu_',
-        'resp_',
-        'msg_',
-        'fc_',
-        'fp_',
+        'toolu',
+        'resp',
+        'msg',
+        'fc',
+        'fp',
         'system_fingerprint',
         'service_tier',
     ];
@@ -215,6 +218,19 @@ function anonChunks(string $body): array
 beforeEach(function (): void {
     config()->set('prism.providers.openai.api_key', 'sk-test');
     config()->set('prism.providers.anthropic.api_key', 'sk-ant-test');
+
+    // Every generated id is a fresh, zero-padded counter: unique, still letters and digits as the id formats
+    // require, and digits only, so it can never spell a needle.
+    $sequence = 0;
+    Str::createRandomStringsUsing(function (int $length) use (&$sequence): string {
+        $sequence++;
+
+        return str_pad((string) $sequence, $length, '0', STR_PAD_LEFT);
+    });
+});
+
+afterEach(function (): void {
+    Str::createRandomStringsNormally();
 });
 
 it('answers a completion with the registered name and its own id, revealing no provider', function (string $provider): void {

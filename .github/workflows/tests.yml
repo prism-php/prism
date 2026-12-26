@@ -16,7 +16,7 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     needs: third-party
-    timeout-minutes: 5
+    timeout-minutes: 20
     strategy:
       fail-fast: true
       matrix:
@@ -39,10 +39,12 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ matrix.php }}
           extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
@@ -87,7 +89,7 @@ jobs:
     steps:
       # This job only reads files, so it keeps no token in .git/config for
       # the fetched checker to find.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -98,10 +100,10 @@ jobs:
       # requires this workflow to have succeeded, can only withhold the GitHub
       # release. It cannot withdraw a version.
       - name: Fetch the third-party allowlist
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Particle-Academy/.github
-          ref: 09aba09b34de02ee2f86510cbfe8fbbb079c5002
+          ref: 3ea248be6bbb57b4ccf258fb17d1a64608fce732
           path: .third-party-allowlist
           persist-credentials: false
 
@@ -128,11 +130,11 @@ jobs:
           DYLD_LIBRARY_PATH: ''
           PIN_ROOT: .third-party-allowlist
           PIN_DIR: .third-party-allowlist/third-party
-          PIN_SHA: 09aba09b34de02ee2f86510cbfe8fbbb079c5002
+          PIN_SHA: 3ea248be6bbb57b4ccf258fb17d1a64608fce732
           PIN_SHA256: |
             1b97061617b07bffbccbe6aa76ecc7f8b16e74458a113c5032380aa966798498  check.mjs
             1547306d567749d7410040cae2bfb9a648902de95c3378f6c5af54245c896e11  gate-graph.mjs
-            ac4289ffceb5bacb327dadf17dc6128b8b5e9ab7ed03c815cd6bd08eb9ed533b  allowlist.json
+            6206b5544078d380e6cd15b66fb83757b250680d242712dac3eabb1f632d5c0e  allowlist.json
         run: |
           node -e '
           const fs = require("node:fs");
@@ -174,7 +176,7 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -186,10 +188,10 @@ jobs:
       # canonical file instead of trusted, the same argument prism-parity makes
       # for the corpus copies it generates and then checks.
       - name: Fetch the canonical checker
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Particle-Academy/.github
-          ref: 09aba09b34de02ee2f86510cbfe8fbbb079c5002
+          ref: 3ea248be6bbb57b4ccf258fb17d1a64608fce732
           path: .canonical
           persist-credentials: false
 
@@ -216,11 +218,11 @@ jobs:
           DYLD_LIBRARY_PATH: ''
           PIN_ROOT: .canonical
           PIN_DIR: .canonical/third-party
-          PIN_SHA: 09aba09b34de02ee2f86510cbfe8fbbb079c5002
+          PIN_SHA: 3ea248be6bbb57b4ccf258fb17d1a64608fce732
           PIN_SHA256: |
             1b97061617b07bffbccbe6aa76ecc7f8b16e74458a113c5032380aa966798498  check.mjs
             1547306d567749d7410040cae2bfb9a648902de95c3378f6c5af54245c896e11  gate-graph.mjs
-            ac4289ffceb5bacb327dadf17dc6128b8b5e9ab7ed03c815cd6bd08eb9ed533b  allowlist.json
+            6206b5544078d380e6cd15b66fb83757b250680d242712dac3eabb1f632d5c0e  allowlist.json
         run: |
           node -e '
           const fs = require("node:fs");

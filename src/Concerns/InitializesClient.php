@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Http;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\CachedContentScope;
 use Prism\Prism\Support\CachedContentSends;
+use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\SameOriginRedirects;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -31,6 +32,8 @@ trait InitializesClient
             ->withMiddleware(SameOriginRedirects::middleware())
             ->withMiddleware(StreamDeadline::middleware())
             ->withMiddleware($sends->middleware())
+            // Nearest the transport, so it sees that one's failures only.
+            ->withMiddleware(ConnectionErrors::middleware())
             // Recorded so the stream deadline can tell a caller's timeout from this default.
             ->withOptions([StreamDeadline::DEFAULT_TIMEOUT_OPTION => $timeout])
             ->timeout($timeout)

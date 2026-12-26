@@ -11,6 +11,12 @@ php artisan migrate
 php artisan harness:doctor
 ```
 
+Update both packages together:
+
+```bash
+composer update particle-academy/prism particle-academy/prism-harness -W
+```
+
 Settings live in `config/prism-harness.php`. Package migrations are loaded automatically; publish them with `prism-harness-migrations` only when you need local migration files. Configure provider credentials in Prism before sending a request.
 
 ## Sessions

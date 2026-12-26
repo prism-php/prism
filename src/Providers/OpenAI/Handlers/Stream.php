@@ -14,11 +14,14 @@ use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
+use Prism\Prism\Exceptions\PrismUnsupportedOverride;
 use Prism\Prism\Providers\OpenAI\Concerns\BuildsRequestBody;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
+use Prism\Prism\Providers\OpenAI\Maps\MessageMap;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Providers\OpenAI\Support\ResponsesEvent;
 use Prism\Prism\Providers\OpenAI\ValueObjects\OpenAIStreamState;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -37,13 +40,14 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
-use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\Usage;
 use Psr\Http\Message\StreamInterface;
+use ReflectionMethod;
 use Throwable;
 
 class Stream
@@ -55,7 +59,18 @@ class Stream
     use ProcessRateLimits;
     use TracksStreamFailureUsage;
 
+    /** Methods this handler had: a subclass that still defines one relies on a call that no longer comes. */
+    protected const REMOVED_METHODS = ['mapToolCalls', 'extractToolCalls', 'hasToolCalls', 'isToolCallComplete', 'getCompletedToolCall', 'toolCallIndex', 'markToolCallComplete'];
+
+    /** The same for the state, which no longer holds the calls of these streams. */
+    protected const UNUSED_STATE_METHODS = ['completedToolCalls', 'toolCalls', 'addToolCall', 'updateToolCall'];
+
     protected OpenAIStreamState $state;
+
+    /** @var array<string, mixed>|null the finished call that captureOutputItem() has yet to receive */
+    protected ?array $callToCapture = null;
+
+    protected bool $callAltered = false;
 
     public function __construct(protected PendingRequest $client)
     {
@@ -67,6 +82,9 @@ class Stream
      */
     public function handle(Request $request): Generator
     {
+        // Before the approvals: nothing runs for a class whose check would be skipped.
+        $this->refuseRemovedMethods();
+
         $this->streamFailureTracker = null;
 
         yield from $this->resolveToolApprovalsAndYieldEvents($request, EventID::generate());
@@ -84,6 +102,7 @@ class Stream
         $this->streamFailureTracker = new StreamFailureUsageTracker('openai', $depth);
 
         $this->state->reset()->withMessageId(EventID::generate());
+        $this->callAltered = false;
         $reasoningItems = [];
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -131,7 +150,15 @@ class Stream
                 );
             }
 
+            $this->callToCapture = $this->finishedCall($data);
             $this->captureOutputItem($data);
+            $this->callAltered = $this->callAltered || $this->callToCapture !== null;
+
+            if ($this->isToolCallData($data)) {
+                yield from $this->handleToolCallData($data, $reasoningItems);
+
+                continue;
+            }
 
             if ($this->isRefusalEvent($data)) {
                 $this->captureRefusal($data);
@@ -193,28 +220,6 @@ class Stream
                         reasoningId: $this->state->reasoningId()
                     );
                     $this->state->withReasoningId('');
-                }
-
-                continue;
-            }
-
-            if ($this->hasToolCalls($data)) {
-                $toolCallDeltaEvent = $this->extractToolCalls($data, $reasoningItems);
-
-                if ($toolCallDeltaEvent instanceof ToolCallDeltaEvent) {
-                    yield $toolCallDeltaEvent;
-                }
-
-                if ($this->isToolCallComplete($data)) {
-                    $completedToolCall = $this->getCompletedToolCall($data);
-                    if ($completedToolCall instanceof ToolCall) {
-                        yield new ToolCallEvent(
-                            id: EventID::generate(),
-                            timestamp: time(),
-                            toolCall: $completedToolCall,
-                            messageId: $this->state->messageId()
-                        );
-                    }
                 }
 
                 continue;
@@ -282,10 +287,18 @@ class Stream
         yield from $this->completeOpenBlocks();
 
         if ($this->shouldExecuteToolCalls()) {
+            if ($this->callAltered) {
+                throw PrismUnsupportedOverride::alteredToolCall()->withStreamFailureUsage($this->streamFailureUsage());
+            }
+
+            $this->refuseUnsendable($this->state->functionCalls()->toolCalls());
+
             yield from $this->handleToolCalls($request, $depth);
 
             return;
         }
+
+        $this->refuseUnsendable([]);
 
         $this->state->markStepFinished();
         yield new StepFinishEvent(
@@ -294,9 +307,24 @@ class Stream
             usage: $this->finishStepUsage(),
             additionalContent: $this->stepAdditionalContent(),
             finishReason: $this->state->finishReason() ?? FinishReason::Stop,
+            droppedToolCallIds: $this->state->functionCalls()->droppedIds(),
         );
 
         yield $this->emitStreamEndEvent();
+    }
+
+    /**
+     * @param  ToolCall[]  $toolCalls
+     *
+     * @throws PrismException
+     */
+    protected function refuseUnsendable(array $toolCalls): void
+    {
+        try {
+            MessageMap::refuseUnsendable(new AssistantMessage($this->state->currentText(), $toolCalls, $this->stepAdditionalContent()));
+        } catch (PrismException $e) {
+            throw $e->withStreamFailureUsage($this->streamFailureUsage());
+        }
     }
 
     /**
@@ -396,13 +424,24 @@ class Stream
 
         $this->state->withTerminalResponse($response);
         $this->state->withMetadata(['response_id' => data_get($response, 'id')]);
-        $this->state->withFinishReason($this->mapTerminalFinishReason($response));
 
         if (is_array(data_get($response, 'usage'))) {
             $stepUsage = $this->mapUsage($response);
 
             $this->state->withStepUsage($stepUsage);
             $this->state->addUsage($stepUsage);
+        }
+
+        if (OutputItems::isUnfinished($response['status'] ?? null) && ($this->state->functionCalls()->inOrder() !== [] || OutputItems::hasFunctionCall(is_array($response['output'] ?? null) ? $response['output'] : []))) {
+            throw PrismStreamDecodeException::unfinishedToolCall('OpenAI')->withStreamFailureUsage($this->streamFailureUsage());
+        }
+
+        $completed = data_get($data, 'type') === 'response.completed' && ($response['status'] ?? 'completed') === 'completed';
+        $toolCalls = $completed ? $this->finishToolCalls($response) : [];
+        $this->state->withFinishReason($this->mapTerminalFinishReason($response, $completed));
+
+        foreach ($toolCalls as $toolCall) {
+            yield $this->toolCallEvent($toolCall);
         }
 
         if (data_get($data, 'type') === 'response.failed') {
@@ -419,23 +458,127 @@ class Stream
     }
 
     /**
+     * Every call of a completed response is finished, or the stream fails. In
+     * one that leaves its status out, each needs a finished item of its own,
+     * and a completed call must be listed last. One in which the model declined
+     * or that names the token limit has only the finished calls and, with a
+     * status, those it lists.
+     *
+     * @param  array<string, mixed>  $response
+     * @return list<ToolCall> the calls that were not reported before
+     */
+    protected function finishToolCalls(array $response): array
+    {
+        $calls = $this->state->functionCalls();
+        $output = is_array($response['output'] ?? null) ? $response['output'] : [];
+        $endedEarly = $this->state->refusal() !== null || OutputItems::refusal($output) !== null || OutputItems::namesTokenLimit($response);
+
+        try {
+            // Without a status of the response, the item it lists last says
+            // whether its calls are finished, and each by its own item.
+            $statusLeftOut = ($response['status'] ?? null) === null;
+            $given = ! $statusLeftOut || $this->mapFinishReason($response) === FinishReason::ToolCalls;
+
+            if (! $given && ! $endedEarly) {
+                $calls->refuseOpened();
+
+                if ($calls->inOrder() !== []) {
+                    throw PrismStreamDecodeException::toolCallNotLast('OpenAI');
+                }
+
+                $calls->refuseLost($output);
+
+                return [];
+            }
+
+            $calls->finishListed($given ? $output : [], $endedEarly, $statusLeftOut);
+
+            if ($endedEarly) {
+                $calls->cutOffLast();
+            }
+
+            return $given ? $calls->settle() : [];
+        } catch (PrismException $e) {
+            throw $e->withStreamFailureUsage($this->streamFailureUsage());
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $response
      */
-    protected function mapTerminalFinishReason(array $response): FinishReason
+    protected function mapTerminalFinishReason(array $response, bool $completed): FinishReason
     {
+        // Some servers leave the status out; the event itself says it then.
+        $statusLeftOut = $completed && ($response['status'] ?? null) === null;
         $finishReason = $this->mapFinishReason($response);
+        $calls = $this->state->functionCalls()->toolCalls() !== [];
 
-        if (data_get($response, 'status') === 'completed' && $this->state->refusal() !== null) {
+        if ($statusLeftOut && ! $calls && $finishReason === FinishReason::Unknown) {
+            $finishReason = FinishReason::Stop;
+        }
+
+        if (($statusLeftOut || data_get($response, 'status') === 'completed') && $this->state->refusal() !== null) {
             return FinishReason::Refusal;
         }
 
-        return $finishReason;
+        if ($finishReason === FinishReason::Refusal) {
+            return $finishReason;
+        }
+
+        if (! $calls) {
+            return $completed && OutputItems::namesTokenLimit($response) && $this->state->functionCalls()->droppedIds() !== []
+                ? FinishReason::Length
+                : $finishReason;
+        }
+
+        // The calls the stream finished run whether or not the completed
+        // response lists them, and never when it did not complete. One without
+        // a status must list a finished call last.
+        return match (true) {
+            $statusLeftOut => $finishReason,
+            $completed => FinishReason::ToolCalls,
+            $finishReason === FinishReason::ToolCalls => FinishReason::Unknown,
+            default => $finishReason,
+        };
     }
 
     protected function shouldExecuteToolCalls(): bool
     {
         return $this->state->finishReason() === FinishReason::ToolCalls
-            && $this->state->completedToolCalls() !== [];
+            && $this->state->functionCalls()->toolCalls() !== [];
+    }
+
+    /** @throws PrismUnsupportedOverride */
+    protected function refuseRemovedMethods(): void
+    {
+        foreach (self::REMOVED_METHODS as $method) {
+            if (method_exists($this, $method)) {
+                throw PrismUnsupportedOverride::removedMethod('handler', $method);
+            }
+        }
+
+        foreach (self::UNUSED_STATE_METHODS as $method) {
+            if (method_exists($this->state, $method) && ! in_array((new ReflectionMethod($this->state, $method))->getDeclaringClass()->getName(), [OpenAIStreamState::class, StreamState::class], true)) {
+                throw PrismUnsupportedOverride::removedMethod('state', $method);
+            }
+        }
+    }
+
+    /**
+     * What decides whether and how a finished call runs; null for any other event.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>|null
+     */
+    protected function finishedCall(array $data): ?array
+    {
+        $item = $data['item'] ?? null;
+
+        if (($data['type'] ?? null) !== 'response.output_item.done' || ! is_array($item) || ($item['type'] ?? null) !== 'function_call' || ($item['status'] ?? 'completed') !== 'completed') {
+            return null;
+        }
+
+        return ['name' => $item['name'] ?? null, 'arguments' => $item['arguments'] ?? null, 'call_id' => $item['call_id'] ?? null];
     }
 
     /**
@@ -443,6 +586,18 @@ class Stream
      */
     protected function captureOutputItem(array $data): void
     {
+        if ($this->callToCapture !== null && $this->finishedCall($data) === $this->callToCapture) {
+            $this->callToCapture = null;
+        }
+
+        if (is_array($data['item'] ?? null) && ($data['item']['type'] ?? null) !== 'function_call') {
+            try {
+                $this->state->functionCalls()->otherItem($data['item']['id'] ?? null);
+            } catch (PrismException $e) {
+                throw $e->withStreamFailureUsage($this->streamFailureUsage());
+            }
+        }
+
         if (data_get($data, 'type') !== 'response.output_item.done') {
             return;
         }
@@ -455,61 +610,14 @@ class Stream
 
         /** @var array<string, mixed> $item */
         if ($item['type'] === 'function_call') {
-            $index = $this->toolCallIndex($data);
-            if ($index !== null) {
-                $call = $this->state->toolCalls()[$index];
-                // The fallback is a local event identity, not a fabricated
-                // provider item reference. Replay only an id actually received.
-                $providerId = ToolCallId::remember($call['provider_id'] ?? null, $item['id'] ?? null);
-                $this->state->updateToolCall($index, ['provider_id' => $providerId]);
-                if ($providerId === null) {
-                    unset($item['id']);
-                } else {
-                    $item['id'] = $providerId;
-                }
-                $item['call_id'] = $call['call_id'];
-                // The kept item replays beside the call, so it carries what the
-                // deltas carried when the finished item leaves that out.
-                $item['name'] ??= $call['name'] ?? null;
-                $item['arguments'] ??= $call['arguments'] ?? null;
-            }
+            // Kept by the call it finishes, which replays it with its own values.
+            return;
         }
+
         $this->state->addOutputItem(
             (int) data_get($data, 'output_index', count($this->state->outputItems())),
             OutputItems::normalize($item),
         );
-
-        if ($item['type'] === 'function_call') {
-            // Completion belongs to the same output index even when the wire
-            // item id was absent or arrived after the stable event id.
-            $index = $this->toolCallIndex($data);
-            if ($index !== null && ($item['status'] ?? 'completed') === 'completed') {
-                $this->state->updateToolCall($index, Arr::whereNotNull(['arguments' => $item['arguments'] ?? null, 'complete' => true]));
-            } else {
-                $this->markToolCallComplete($item);
-            }
-        }
-    }
-
-    /**
-     * @param  array<string, mixed>  $item
-     */
-    protected function markToolCallComplete(array $item): void
-    {
-        if (($item['status'] ?? 'completed') !== 'completed') {
-            return;
-        }
-
-        foreach ($this->state->toolCalls() as $index => $call) {
-            if (($call['id'] ?? null) === ($item['id'] ?? null)) {
-                $this->state->updateToolCall($index, Arr::whereNotNull([
-                    'arguments' => $item['arguments'] ?? null,
-                    'complete' => true,
-                ]));
-
-                return;
-            }
-        }
     }
 
     /**
@@ -553,80 +661,87 @@ class Stream
             return null;
         }
 
-        $line = trim(substr($line, strlen('data: ')));
+        $line = trim(substr($line, strlen('data:')));
 
         if ($line === '[DONE]') {
             return null;
         }
 
         try {
-            return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            return ResponsesEvent::readable(json_decode($line, true, flags: JSON_THROW_ON_ERROR));
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('OpenAI', $e))->withStreamFailureUsage($this->streamFailureUsage());
         }
     }
 
     /**
+     * Everything the stream says about a function call goes to the step's one
+     * record of its calls. The event is given once, when the arguments are
+     * certain; nothing runs before the response is complete.
+     *
      * @param  array<string, mixed>  $data
      * @param  array<int, array<string, mixed>>  $reasoningItems
+     * @return Generator<StreamEvent>
      */
-    protected function extractToolCalls(array $data, array $reasoningItems = []): ?ToolCallDeltaEvent
+    protected function handleToolCallData(array $data, array $reasoningItems): Generator
     {
-        $type = data_get($data, 'type', '');
+        $calls = $this->state->functionCalls();
+        // The most recent reasoning item, if any, is the one that led to a new call.
+        $reasoning = $reasoningItems === [] ? null : end($reasoningItems);
 
-        if ($type === 'response.output_item.added' && data_get($data, 'item.type') === 'function_call') {
-            $index = (int) data_get($data, 'output_index', count($this->state->toolCalls()));
-            $existing = $this->state->toolCalls()[$index] ?? [];
-            $providerId = ToolCallId::remember($existing['provider_id'] ?? null, data_get($data, 'item.id'));
-            $callId = data_get($data, 'item.call_id');
-            if (! is_string($callId) || $callId === '') {
-                throw (new PrismException(sprintf('OpenAI function call at output index %d requires a non-empty provider call_id.', $index)))
-                    ->withStreamFailureUsage($this->streamFailureUsage());
+        try {
+            switch ($data['type']) {
+                case 'response.output_item.added':
+                    $calls->open($data, $reasoning);
+
+                    return;
+                case 'response.function_call_arguments.delta':
+                    $call = $calls->placeArguments($data);
+                    $delta = ToolCall::appendArgumentFragment('', $data['delta'] ?? '');
+                    $call->append($delta);
+
+                    yield new ToolCallDeltaEvent(
+                        id: EventID::generate(), timestamp: time(), toolId: $call->id, toolName: $call->name(),
+                        delta: $delta, messageId: $this->state->messageId()
+                    );
+
+                    return;
+                case 'response.function_call_arguments.done':
+                    $call = $calls->placeArguments($data);
+                    $call->finish($data['arguments'] ?? null);
+                    break;
+                case 'response.output_item.done':
+                    if (($data['item']['status'] ?? 'completed') !== 'completed') {
+                        $calls->leaveUnfinished($data);
+
+                        return;
+                    }
+
+                    $call = $calls->placeFinishedItem($data, $reasoning);
+                    $call->finish(data_get($data, 'item.arguments'), $data['item']);
+                    break;
+                default:
+                    return;
             }
 
-            $toolCall = [
-                'id' => ToolCallId::resolve($existing['id'] ?? $providerId, 'openai'),
-                'provider_id' => $providerId,
-                'call_id' => $existing['call_id'] ?? $callId,
-                'name' => data_get($data, 'item.name'),
-                'arguments' => $existing['arguments'] ?? '',
-            ];
-
-            // Associate with the most recent reasoning item if available
-            if ($reasoningItems !== []) {
-                $latestReasoning = end($reasoningItems);
-                $toolCall['reasoning_id'] = $latestReasoning['id'];
-                $toolCall['reasoning_summary'] = $latestReasoning['summary'] ?? [];
-            }
-
-            $this->state->addToolCall($index, $toolCall);
-
-            return null;
+            $toolCall = $call->settle();
+        } catch (PrismException $e) {
+            throw $e->withStreamFailureUsage($this->streamFailureUsage());
         }
 
-        if (in_array($type, ['response.function_call_arguments.delta', 'response.function_call_arguments.done'], true)) {
-            $index = $this->toolCallIndex($data);
-            if ($index === null) {
-                return null;
-            }
-            $call = $this->state->toolCalls()[$index];
-            $this->state->updateToolCall($index, ['provider_id' => ToolCallId::remember($call['provider_id'] ?? null, data_get($data, 'item_id'))]);
-            if ($type === 'response.function_call_arguments.delta') {
-                $delta = data_get($data, 'delta', '');
-                $this->state->updateToolCall($index, ['arguments' => ($call['arguments'] ?? '').$delta]);
-
-                return new ToolCallDeltaEvent(
-                    id: EventID::generate(), timestamp: time(), toolId: $call['id'], toolName: $call['name'],
-                    delta: $delta, messageId: $this->state->messageId()
-                );
-            }
-            $arguments = data_get($data, 'arguments', '');
-            if ($arguments !== '') {
-                $this->state->updateToolCall($index, ['arguments' => $arguments]);
-            }
+        if ($toolCall instanceof ToolCall) {
+            yield $this->toolCallEvent($toolCall);
         }
+    }
 
-        return null;
+    protected function toolCallEvent(ToolCall $toolCall): ToolCallEvent
+    {
+        return new ToolCallEvent(
+            id: EventID::generate(),
+            timestamp: time(),
+            toolCall: $toolCall,
+            messageId: $this->state->messageId()
+        );
     }
 
     /**
@@ -634,16 +749,16 @@ class Stream
      */
     protected function handleToolCalls(Request $request, int $depth): Generator
     {
-        $mappedToolCalls = $this->mapToolCalls($this->state->completedToolCalls());
+        $mappedToolCalls = $this->state->functionCalls()->toolCalls();
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream
             // with FinishReason::ToolCalls so the consumer resolves and resumes.
             $this->state->markStepFinished();
-            yield from $this->yieldToolCallsFinishEvents($this->state);
+            yield from $this->yieldToolCallsFinishEvents($this->state, $this->state->functionCalls()->droppedIds());
 
             return;
         }
@@ -658,6 +773,7 @@ class Stream
             usage: $this->finishStepUsage(),
             additionalContent: $stepAdditionalContent,
             finishReason: FinishReason::ToolCalls,
+            droppedToolCallIds: $this->state->functionCalls()->droppedIds(),
         );
 
         $request->addMessage(new AssistantMessage(
@@ -680,41 +796,14 @@ class Stream
     }
 
     /**
-     * Convert raw tool call data to ToolCall objects.
-     *
-     * @param  array<int, array<string, mixed>>  $toolCalls
-     * @return array<int, ToolCall>
-     */
-    protected function mapToolCalls(array $toolCalls): array
-    {
-        return collect($toolCalls)
-            ->map(fn ($toolCall): ToolCall => new ToolCall(
-                id: ToolCallId::resolve(data_get($toolCall, 'id'), 'openai'),
-                name: data_get($toolCall, 'name'),
-                arguments: data_get($toolCall, 'arguments'),
-                resultId: data_get($toolCall, 'call_id'),
-                reasoningId: data_get($toolCall, 'reasoning_id'),
-                reasoningSummary: data_get($toolCall, 'reasoning_summary') ?? [],
-            ))
-            ->values()
-            ->all();
-    }
-
-    /**
      * @param  array<string, mixed>  $data
      */
-    protected function hasToolCalls(array $data): bool
+    protected function isToolCallData(array $data): bool
     {
-        $type = data_get($data, 'type', '');
-
-        if (data_get($data, 'item.type') === 'function_call') {
-            return true;
-        }
-
-        return in_array($type, [
+        return data_get($data, 'item.type') === 'function_call' || in_array(data_get($data, 'type'), [
             'response.function_call_arguments.delta',
             'response.function_call_arguments.done',
-        ]);
+        ], true);
     }
 
     /**
@@ -744,52 +833,6 @@ class Stream
         }
 
         return $reasoningItems;
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function isToolCallComplete(array $data): bool
-    {
-        return data_get($data, 'type') === 'response.function_call_arguments.done';
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function getCompletedToolCall(array $data): ?ToolCall
-    {
-        $index = $this->toolCallIndex($data);
-        if ($index === null) {
-            return null;
-        }
-        $call = $this->state->toolCalls()[$index];
-
-        return new ToolCall(
-            id: $call['id'], name: $call['name'], arguments: $call['arguments'] ?? '', resultId: $call['call_id'],
-            reasoningId: $call['reasoning_id'] ?? null, reasoningSummary: $call['reasoning_summary'] ?? []
-        );
-    }
-
-    /** @param array<string, mixed> $data */
-    protected function toolCallIndex(array $data): ?int
-    {
-        $index = data_get($data, 'output_index');
-        $calls = $this->state->toolCalls();
-        if (is_int($index)) {
-            return isset($calls[$index]) ? $index : null;
-        }
-        $providerId = data_get($data, 'item_id', data_get($data, 'item.id'));
-        if (! is_string($providerId) || $providerId === '') {
-            return null;
-        }
-        foreach ($calls as $key => $call) {
-            if (($call['provider_id'] ?? $call['id']) === $providerId) {
-                return $key;
-            }
-        }
-
-        return null;
     }
 
     /**

@@ -155,7 +155,7 @@ it('refuses unresolved approvals without evaluating callbacks and accepts resolv
 
             return true;
         });
-    $assistant = new AssistantMessage('', [new ToolCall('call-1', 'sensitive', [])], [], [new ToolApprovalRequest('approval-1', 'call-1')]);
+    $assistant = new AssistantMessage('', [new ToolCall('call-1', 'sensitive', [], 'call-1')], [], [new ToolApprovalRequest('approval-1', 'call-1')]);
     $decision = new ToolResultMessage([], [new ToolApprovalResponse('approval-1', $approved)]);
     $generation = $mode === 'structured' ? Prism::structured()->withSchema(new StringSchema('value', 'Value')) : Prism::text();
     $generation->using($provider, 'test-model', ['api_format' => $apiFormat])->withTools([$tool])->withMessages([
@@ -166,7 +166,7 @@ it('refuses unresolved approvals without evaluating callbacks and accepts resolv
     expect(fn () => $generation->provider()->projectPayload($request, $mode))->toThrow(PrismUnprojectableRequestException::class);
     expect($called)->toBe(0)->and($approvalChecked)->toBe(0)->and($request->messages())->toBe($before);
 
-    $request->addMessage(new ToolResultMessage([new ToolResult('call-1', 'sensitive', [], 'already resolved')]));
+    $request->addMessage(new ToolResultMessage([new ToolResult('call-1', 'sensitive', [], 'already resolved', 'call-1')]));
     expect($generation->provider()->projectPayload($request, $mode))->toBeArray();
     expect($called)->toBe(0)->and($approvalChecked)->toBe(0);
     Http::assertNothingSent();

@@ -19,6 +19,7 @@ use Prism\Prism\Models\Model;
 use Prism\Prism\Providers\ElevenLabs\Handlers\Audio;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\ProviderKey;
 
 class ElevenLabs extends Provider
 {
@@ -101,7 +102,7 @@ class ElevenLabs extends Provider
     {
         return $this->baseClient()
             ->withHeaders([
-                'xi-api-key' => $this->apiKey,
+                'xi-api-key' => ProviderKey::clean($this->apiKey),
             ])
             ->withOptions($options)
             ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))

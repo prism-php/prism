@@ -42,7 +42,7 @@ class Text
             toolResults: [],
             usage: $this->extractUsage($data),
             meta: $this->extractsMeta($data),
-            messages: collect($request->messages()),
+            messages: collect($request->storedMessages()),
             additionalContent: array_filter(['provider_request_id' => $response->header('X-Request-ID') ?: null], fn ($v): bool => $v !== null) + $this->extractsAdditionalContent($data),
         );
     }

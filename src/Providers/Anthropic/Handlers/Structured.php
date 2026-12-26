@@ -19,6 +19,7 @@ use Prism\Prism\Providers\Anthropic\Concerns\ResolvesThinking;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\AnthropicStructuredStrategy;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\ToolStructuredStrategy;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
+use Prism\Prism\Providers\Anthropic\Maps\MessageMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response;
@@ -55,18 +56,23 @@ class Structured
         }
 
         $this->sendRequest();
+        $this->readResponse();
 
-        $data = $this->httpResponse->json();
+        $data = $this->received;
 
         $tempResponse = $this->buildTempResponse();
 
         $toolCalls = $this->extractToolCalls($data);
 
-        $this->request->addMessage(new AssistantMessage(
+        $reply = new AssistantMessage(
             content: $this->extractText($data),
             toolCalls: $toolCalls,
             additionalContent: $tempResponse->additionalContent
-        ));
+        );
+
+        MessageMap::refuseUnsendable($reply);
+
+        $this->request->addMessage($reply);
 
         if ($tempResponse->finishReason === FinishReason::ToolCalls && $toolCalls !== []) {
             return $this->handleToolCalls($toolCalls, $tempResponse);
@@ -133,7 +139,7 @@ class Structured
         $customToolCalls = $this->filterCustomToolCalls($toolCalls);
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($this->request->tools(), $customToolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($this->request->tools(), $customToolCalls, $hasPendingToolCalls, $approvalRequests, $this->request);
 
         $this->attachApprovalRequests($approvalRequests, $tempResponse, $toolCalls);
         $this->addStep($toolCalls, $tempResponse, $toolResults, $approvalRequests);
@@ -149,7 +155,7 @@ class Structured
         $customToolCalls = $this->filterCustomToolCalls($toolCalls);
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($this->request->tools(), $customToolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($this->request->tools(), $customToolCalls, $hasPendingToolCalls, $approvalRequests, $this->request);
 
         $this->attachApprovalRequests($approvalRequests, $tempResponse, $toolCalls);
 
@@ -177,11 +183,7 @@ class Structured
             return;
         }
 
-        $messages = $this->request->messages();
-        array_pop($messages);
-        $this->request->setMessages($messages);
-
-        $this->request->addMessage(new AssistantMessage(
+        $this->request->replaceLastMessage(new AssistantMessage(
             content: $tempResponse->text,
             toolCalls: $toolCalls,
             additionalContent: $tempResponse->additionalContent,
@@ -282,7 +284,7 @@ class Structured
             finishReason: $tempResponse->finishReason,
             usage: $tempResponse->usage,
             meta: $tempResponse->meta,
-            messages: $this->request->messages(),
+            messages: $this->request->storedMessages(),
             systemPrompts: $this->request->systemPrompts(),
             additionalContent: $tempResponse->additionalContent,
             structured: $isStructuredStep ? ($tempResponse->structured ?? []) : [],
@@ -336,7 +338,7 @@ class Structured
 
     protected function buildTempResponse(): Response
     {
-        $data = $this->httpResponse->json();
+        $data = $this->received;
 
         $baseResponse = new Response(
             steps: new Collection,

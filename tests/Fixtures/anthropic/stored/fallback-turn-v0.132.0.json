@@ -1,0 +1,80 @@
+[
+    {
+        "type": "assistant",
+        "content": "Paris then.",
+        "tool_calls": [
+            {
+                "id": "toolu_t1",
+                "name": "get_weather",
+                "arguments": {
+                    "city": "Berlin"
+                }
+            },
+            {
+                "id": "toolu_t2",
+                "name": "get_weather",
+                "arguments": {
+                    "city": "Paris"
+                }
+            }
+        ],
+        "additional_content": {
+            "content_blocks": [
+                {
+                    "type": "thinking",
+                    "thinking": "Plan.",
+                    "signature": "sigA"
+                },
+                {
+                    "type": "tool_use",
+                    "id": "toolu_t1",
+                    "name": "get_weather",
+                    "input": {
+                        "city": "Berlin"
+                    }
+                },
+                {
+                    "type": "fallback",
+                    "from": {
+                        "model": "claude-opus-5-5"
+                    },
+                    "to": {
+                        "model": "claude-opus-5"
+                    }
+                },
+                {
+                    "type": "text",
+                    "text": "Paris then."
+                },
+                {
+                    "type": "tool_use",
+                    "id": "toolu_t2",
+                    "name": "get_weather",
+                    "input": {
+                        "city": "Paris"
+                    }
+                }
+            ],
+            "stop_reason": "tool_use",
+            "fallbacks": [
+                {
+                    "from": "claude-opus-5-5",
+                    "to": "claude-opus-5"
+                }
+            ]
+        }
+    },
+    {
+        "type": "tool_result",
+        "tool_results": [
+            {
+                "tool_call_id": "toolu_t2",
+                "tool_name": "get_weather",
+                "args": {
+                    "city": "Paris"
+                },
+                "result": "sunny in Paris"
+            }
+        ]
+    }
+]

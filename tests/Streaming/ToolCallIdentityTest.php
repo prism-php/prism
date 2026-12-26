@@ -7,6 +7,7 @@ namespace Tests\Streaming;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
@@ -63,8 +64,30 @@ it('keeps one non-empty tool identity through the real streamed execution and wi
 
             return 'weather:'.$city;
         });
-    $events = iterator_to_array(Prism::text()->using($provider, 'fixture-model')->withPrompt('Owned question')
-        ->withTools([$tool])->withMaxSteps(2)->asStream(), false);
+    $stream = Prism::text()->using($provider, 'fixture-model')->withPrompt('Owned question')
+        ->withTools([$tool])->withMaxSteps(2)->asStream();
+
+    if (isset($fixture['fails'])) {
+        $told = [];
+        $failed = null;
+        try {
+            foreach ($stream as $event) {
+                if ($event instanceof ToolCallEvent || $event instanceof ToolResultEvent) {
+                    $told[] = $event;
+                }
+            }
+        } catch (PrismException $e) {
+            $failed = $e->code();
+        }
+        expect($failed)->toBe($fixture['fails'], $fixture['reason'])
+            ->and($told)->toBe([])
+            ->and($invoked)->toBe([])
+            ->and(Http::recorded())->toHaveCount(1);
+
+        return;
+    }
+
+    $events = iterator_to_array($stream, false);
     $calls = array_values(array_filter($events, fn (StreamEvent $event): bool => $event instanceof ToolCallEvent));
     $results = array_values(array_filter($events, fn (StreamEvent $event): bool => $event instanceof ToolResultEvent));
     expect($calls)->toHaveCount(count($fixture['expected']))->and($results)->toHaveCount(count($calls));
@@ -75,8 +98,8 @@ it('keeps one non-empty tool identity through the real streamed execution and wi
         expect($call->toolCall->id)->toBeString()->not->toBe('');
         if ($expected['id'] !== null) {
             expect($call->toolCall->id)->toBe($expected['id']);
-        } elseif ($provider !== Provider::Mistral) {
-            expect($call->toolCall->id)->toStartWith($provider->value.'_');
+        } else {
+            expect($call->toolCall->id)->toMatch($provider === Provider::Mistral ? '/\A[A-Za-z0-9]{9}\z/' : '/\Acall_[0-9a-f]{32}\z/');
         }
         expect($results[$index]->toolResult->toolCallId)->toBe($call->toolCall->id)
             ->and($results[$index]->toolResult->result)->toBe('weather:'.$expected['city']);

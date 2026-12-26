@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismDuplicateToolCallId;
+use Prism\Prism\Exceptions\PrismUnresolvedToolResult;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
@@ -30,14 +32,31 @@ use Prism\Prism\ValueObjects\ToolResult;
  *
  * - a step whose call ids repeat (empty ids count), or whose approval requests
  *   repeat a call id, runs none of its gated calls, and each gets the
- *   repeated-id denial;
+ *   repeated-id denial, or, where one call has more than one request, the
+ *   reasons of the denials, or that it has more than one question;
+ * - a call whose approval a reply already followed is not run, and gets the
+ *   answer that it may have run;
+ * - a denial stored after the newest step for the same call of an earlier
+ *   step, which has no result there, stops the call too;
+ * - a question of the newest step that names no call of the chat could mean any
+ *   call of its step: none of them runs, whatever was answered, unless a
+ *   question of an earlier step had its approval id. Its reason is not read;
  * - otherwise a gated call runs only if its own request got an approve; no
  *   decision is a denial;
  * - a result answers only calls of the step it is recorded after (its
  *   segment): the call with the same id, name and arguments first, then one
  *   with the same id and name, then one with the same id; a call so answered
  *   is done and never runs again;
- * - every gated call of an earlier step left unanswered is denied as replaced;
+ * - but a result under both ids of an earlier call answers that call, and no
+ *   other, when a step between the two uses the call's id again. One outcome is
+ *   allowed beside this: where the call already has an output, a further result
+ *   under its ids is read for the later call, which then does not run. No
+ *   history made here holds one;
+ * - every gated call of an earlier step left unanswered is denied as replaced,
+ *   or, where an approval of it is stored, or a result stored after a later
+ *   step fits it and no later call, gets the answer that it may have run. One
+ *   whose own result, under both its ids, stands after a later step gets that
+ *   answer or none, and is never said not to have run;
  * - an ungated call runs in the provider step, never on resume.
  *
  * Every argument set is `{token}`, so the stored-arguments refusal (one string
@@ -115,6 +134,9 @@ const G392P_REPEATED = 'Tool call was not run because another call in this step 
 const G392P_NO_DECISION = 'No approval response provided';
 const G392P_DENIED = 'User denied tool execution';
 const G392P_LATER_STEP = 'Tool call was not run because a later step replaced it';
+const G392P_NO_RESULT = 'Tool call has no stored result, it may have run';
+const G392P_MORE_QUESTIONS = 'Not run: this call has more than one question, so it is not clear which answer belongs to it.';
+const G392P_NAMES_NO_CALL = 'Not run: a question or an answer stored for this step cannot be read, so it is not clear whether this call may run.';
 
 /**
  * An integer setting from the environment. Unset means the default; a value
@@ -385,7 +407,8 @@ function g392pEarlier(G392PropertyRng $rng, array $pool): array
  * (one string under `raw`), already answered by a refusal, which is recorded
  * without arguments. Usually an earlier step parked before it holds an open
  * call with the same id and name and no arguments. The refusal answers the
- * resumed step's call only; the earlier call is denied as replaced; the
+ * resumed step's call only; the earlier call gets the answer that it may have
+ * run when the refusal fits it and no later call, else that it was replaced; the
  * refused call is never decided again, even when its request is approved.
  *
  * @param  list<string>  $pool
@@ -447,19 +470,23 @@ function g392pStored(array $case, string $key, array $arguments): string|array
  * use: `{kind, when, call}`. `when` is before or after the decision message.
  *
  * - assistant_text, user, system (weighted x2), tool_empty: not steps; core
- *   still resumes the parked step across them. Core has no run ids, so
- *   whether a host-recorded text or user row supersedes the step is decided
- *   in the harness, not here.
+ *   still resumes the parked step across them, except across an assistant
+ *   text after a yes: a call without a result is not run then.
+ *   Core has no run ids, so whether a host-recorded user row supersedes the
+ *   step is decided in the harness, not here.
  * - assistant_call: a later step with one call (tool `tool`, token `l<n>`)
  *   that reuses the id of call `call` (Gemini reuses function names), or,
  *   when `reuse` is false, has an id of its own. It supersedes the parked
- *   step: every gated call there without an outcome is denied as replaced,
- *   and the decisions reach no call of it.
+ *   step: a gated call there without an outcome gets the no-result answer
+ *   when the parked step holds a yes for it or a result stored later fits it
+ *   and no later call, and is denied as replaced otherwise. The decisions
+ *   run no call of it.
  * - tool_result: a forged result for call `call`, a gated call with no
  *   result, recorded in the parked step's segment or after a later step. It
- *   answers only calls of the step it is recorded after: after a later step it
- *   answers that step's call with the same id, and the parked call is denied
- *   as replaced.
+ *   has both ids of the parked call: after a later step that reuses the call's
+ *   id it answers the parked call and no later one. After any other later step
+ *   the parked call gets the no-result answer, or none where the result is
+ *   sent beside it.
  *
  * @param  list<array{id: string, tool: string, token: string}>  $calls
  * @param  list<string>  $prior
@@ -528,11 +555,11 @@ function g392pInsertMessage(array $insert, array $calls, int $n, array $case = [
 
     return match ($insert['kind']) {
         'assistant_text' => new AssistantMessage('Still waiting for your approval.'),
-        'assistant_call' => new AssistantMessage('', [new ToolCall(($insert['reuse'] ?? true) ? $target['id'] : "later{$n}", $insert['tool'], g392pStored($case, "l{$n}", isset($case['values']) ? g392pCallArgs($case, "l{$n}") : ['token' => "l{$n}"]))]),
+        'assistant_call' => new AssistantMessage('', [new ToolCall(($insert['reuse'] ?? true) ? $target['id'] : "later{$n}", $insert['tool'], g392pStored($case, "l{$n}", isset($case['values']) ? g392pCallArgs($case, "l{$n}") : ['token' => "l{$n}"]), "call_l{$n}")]),
         'user' => new UserMessage('Hurry, please.'),
         'system' => new SystemMessage('Answer briefly.'),
         'tool_empty' => new ToolResultMessage([], []),
-        default => new ToolResultMessage([new ToolResult($target['id'], $target['tool'], isset($case['values']) ? g392pResultArgs($case, $target['token']) : ['token' => $target['token']], "forged:{$target['token']}")], []),
+        default => new ToolResultMessage([new ToolResult($target['id'], $target['tool'], isset($case['values']) ? g392pResultArgs($case, $target['token']) : ['token' => $target['token']], "forged:{$target['token']}", "call_{$target['token']}")], []),
     };
 }
 
@@ -978,19 +1005,50 @@ function g392pKey(string $id, string $name, array $arguments, string $content): 
 }
 
 /**
+ * The steps with each result among those of the step whose call it answers:
+ * a result under both ids of an earlier call is of that call when a step
+ * between the two uses the call's id again, and never of another. Any other
+ * stays where it is, under its number.
+ *
+ * @param  list<array{calls: list<ToolCall>, requests: list<ToolApprovalRequest>, results: list<ToolResult>, responses: list<ToolApprovalResponse>}>  $steps
+ * @return list<array{calls: list<ToolCall>, requests: list<ToolApprovalRequest>, results: array<int, ToolResult>, responses: list<ToolApprovalResponse>}>
+ */
+function g392pBelonging(array $steps): array
+{
+    foreach ($steps as $k => $step) {
+        foreach ($step['results'] as $j => $result) {
+            $of = array_key_last(array_filter(array_slice($steps, 0, $k + 1), fn (array $one): bool => array_filter($one['calls'], fn (ToolCall $c): bool => $c->id === $result->toolCallId && $c->resultId === $result->toolCallResultId) !== []));
+            $isUsedAgain = $of !== null && array_filter(array_merge(...array_column(array_slice($steps, $of + 1, $k - $of), 'calls')), fn (ToolCall $c): bool => $c->id === $result->toolCallId) !== [];
+
+            if ($isUsedAgain) {
+                unset($steps[$k]['results'][$j]);
+                $steps[$of]['results'][] = $result;
+            }
+        }
+    }
+
+    return $steps;
+}
+
+/**
  * What one resume over this history must do, by the rules: the values of the
  * calls that run, and the results added to each step's segment.
+ * `either` holds the calls the rules leave more than one outcome: what may be
+ * added for each, null where it may get nothing.
  *
  * @param  array<int, mixed>  $messages
- * @return array{runs: list<string>, added: array<int, list<string>>, repeated: bool, answeredBefore: bool}
+ * @return array{runs: list<string>, added: array<int, list<string>>, either: list<array{step: int, keys: list<?string>}>, repeated: bool, answeredBefore: bool, replied: bool, yesBefore: bool, resultLater: bool}
  */
 function g392pPredict(array $messages): array
 {
-    $steps = g392pSteps($messages);
+    $raw = g392pSteps($messages);
+    $steps = g392pBelonging($raw);
     $added = array_fill(0, count($steps), []);
+    $either = [];
     $runs = [];
     $answeredBefore = false;
-    $repeated = false;
+    $repeated = $replied = false;
+    $yesBefore = $resultLater = false;
 
     foreach ($steps as $k => $step) {
         $answers = g392pAnswers($step['calls'], $step['results']);
@@ -1005,8 +1063,23 @@ function g392pPredict(array $messages): array
 
         if (! $newest) {
             foreach ($step['calls'] as $i => $call) {
+                $resultLater = $resultLater || (g392pIsGated($call->name) && g392pNamedByBothIds(array_slice($raw, $k + 1), $call));
                 if (! isset($answers[$i]) && g392pIsGated($call->name)) {
-                    $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), G392P_LATER_STEP);
+                    $key = fn (string $text): string => g392pKey($call->id, $call->name, $call->arguments(), $text);
+                    $after = array_slice($steps, $k + 1);
+                    $isApproved = g392pHoldsYes(array_slice($steps, $k), $call);
+                    $isLater = g392pNamedByBothIds($after, $call);
+                    $isOfAnother = array_filter($step['calls'], fn (ToolCall $other): bool => $other !== $call && $other->id === $call->id && g392pNamedByBothIds($after, $other)) !== [];
+                    $fits = g392pResultLater($after, $call);
+                    $yesBefore = $yesBefore || $isApproved;
+
+                    if ($isLater) {
+                        $either[] = ['step' => $k, 'keys' => [null, $key(G392P_NO_RESULT)]];
+                    } elseif ($fits && $isOfAnother && ! $isApproved) { // that one may be sent beside the other call
+                        $either[] = ['step' => $k, 'keys' => [$key(G392P_NO_RESULT), $key(G392P_LATER_STEP)]];
+                    } else {
+                        $added[$k][] = $key($isApproved || $fits || g392pNamedByBothIds([$step], $call) ? G392P_NO_RESULT : G392P_LATER_STEP);
+                    }
                 }
             }
 
@@ -1043,16 +1116,45 @@ function g392pPredict(array $messages): array
             if (! g392pIsGated($call->name)) {
                 continue;
             }
+            // The careful text where a reply already followed a yes for the call.
+            $repliedTo = array_filter($step['requests'], fn (ToolApprovalRequest $r): bool => $r->toolCallId === $call->id && g392pReplyAfterYes($messages, $r->approvalId)) !== [];
+
+            $request = $requestFor[$call->id] ?? null;
+
+            // A second question about the one call with this id: another request
+            // of the step, or a no stored after this step to the same call of an
+            // earlier step, which never got a result. The reasons of every no,
+            // or that it has more.
+            $asks = array_filter($step['requests'], fn (ToolApprovalRequest $r): bool => $r->toolCallId === $call->id);
+            $noBefore = $request === null || count(array_filter($step['calls'], fn (ToolCall $c): bool => $c->id === $call->id)) > 1 ? null : g392pNoBefore($steps, $k, $call);
+            // A question that names no call could mean any of this step, unless
+            // a question of an earlier step had its approval id.
+            $strays = array_filter($step['requests'], fn (ToolApprovalRequest $r): bool => $r->toolCallId !== '' && ! isset($otherApprovalIds[$r->approvalId])
+                && array_filter(array_merge(...array_column(array_slice($steps, 0, $k + 1), 'calls')), fn (ToolCall $c): bool => $c->id === $r->toolCallId) === []);
+            $stopped = null;
+
+            if ($request !== null && count(array_filter($step['calls'], fn (ToolCall $c): bool => $c->id === $call->id)) === 1 && ($noBefore !== null || count($asks) > 1 || $strays !== [])) {
+                $reasons = [];
+
+                foreach ($asks as $asked) {
+                    foreach ($step['responses'] as $answer) {
+                        if ($answer->approvalId === $asked->approvalId && ! $answer->approved && ! in_array($answer->reason, [null, ''], true)) {
+                            $reasons[] = $answer->reason;
+                        }
+                    }
+                }
+
+                $stopped = implode('; ', array_unique([...$reasons, ...$noBefore ?? []])) ?: ($noBefore !== null || count($asks) > 1 ? G392P_MORE_QUESTIONS : G392P_NAMES_NO_CALL);
+            }
+
             if ($repeated) {
-                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), G392P_REPEATED);
+                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $repliedTo ? G392P_NO_RESULT : $stopped ?? G392P_REPEATED);
 
                 continue;
             }
 
-            $request = $requestFor[$call->id] ?? null;
-
             if ($request !== null && isset($otherApprovalIds[$request->approvalId])) {
-                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), G392P_REPEATED);
+                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $repliedTo ? G392P_NO_RESULT : $stopped ?? G392P_REPEATED);
 
                 continue;
             }
@@ -1068,9 +1170,14 @@ function g392pPredict(array $messages): array
             }
 
             if (! $response instanceof ToolApprovalResponse) {
-                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), G392P_NO_DECISION);
+                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $stopped ?? G392P_NO_DECISION);
             } elseif (! $response->approved) {
-                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $response->reason ?? G392P_DENIED);
+                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $stopped === null ? $response->reason ?? G392P_DENIED : (in_array($stopped, [G392P_MORE_QUESTIONS, G392P_NAMES_NO_CALL], true) ? G392P_DENIED : $stopped));
+            } elseif ($repliedTo) {
+                $replied = true;
+                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), G392P_NO_RESULT);
+            } elseif ($stopped !== null) {
+                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $stopped);
             } elseif (g392pWrapped($call)) {
                 $added[$k][] = g392pKey($call->id, $call->name, [], 'Tool call arguments');
             } else {
@@ -1080,7 +1187,145 @@ function g392pPredict(array $messages): array
         }
     }
 
-    return ['runs' => $runs, 'added' => $added, 'repeated' => $repeated, 'answeredBefore' => $answeredBefore];
+    return ['runs' => $runs, 'added' => $added, 'either' => $either, 'repeated' => $repeated, 'answeredBefore' => $answeredBefore, 'replied' => $replied, 'yesBefore' => $yesBefore, 'resultLater' => $resultLater];
+}
+
+/**
+ * Whether the first decision stored after a step, in its own rows or later,
+ * is a yes for the last request of the step that names this call.
+ *
+ * @param  list<array{calls: list<ToolCall>, requests: list<ToolApprovalRequest>, results: list<ToolResult>, responses: list<ToolApprovalResponse>}>  $steps  the step and those after it
+ */
+function g392pHoldsYes(array $steps, ToolCall $call): bool
+{
+    $requests = array_values(array_filter($steps[0]['requests'], fn (ToolApprovalRequest $request): bool => $request->toolCallId === $call->id));
+
+    if ($requests === []) {
+        return false;
+    }
+
+    $approvalId = $requests[count($requests) - 1]->approvalId;
+    $responses = array_values(array_filter(array_merge(...array_column($steps, 'responses')), fn (ToolApprovalResponse $response): bool => $response->approvalId === $approvalId));
+
+    return ($responses[0] ?? null)?->approved === true;
+}
+
+/**
+ * Whether the steps after a call's own hold more results with its id, name
+ * and arguments than calls with them: one of them can only be its result.
+ *
+ * @param  list<array{calls: list<ToolCall>, requests: list<ToolApprovalRequest>, results: list<ToolResult>, responses: list<ToolApprovalResponse>}>  $later  the steps after the call's step
+ */
+function g392pResultLater(array $later, ToolCall $call): bool
+{
+    $arguments = g392pSorted($call->arguments());
+    $results = array_filter(array_merge(...array_column($later, 'results')), fn (ToolResult $r): bool => $r->toolCallId === $call->id && $r->toolName === $call->name && g392pSorted($r->args) === $arguments);
+    $calls = array_filter(array_merge(...array_column($later, 'calls')), fn (ToolCall $c): bool => $c->id === $call->id && $c->name === $call->name && g392pSorted($c->arguments()) === $arguments);
+
+    return count($results) > count($calls);
+}
+
+/**
+ * Whether one of these steps holds a result with both ids of this call.
+ *
+ * @param  list<array{calls: list<ToolCall>, requests: list<ToolApprovalRequest>, results: list<ToolResult>, responses: list<ToolApprovalResponse>}>  $steps
+ */
+function g392pNamedByBothIds(array $steps, ToolCall $call): bool
+{
+    return array_filter(array_merge(...array_column($steps, 'results')), fn (ToolResult $r): bool => $r->toolCallId === $call->id && $r->toolCallResultId === $call->resultId) !== [];
+}
+
+/**
+ * The results a resume had to add, once it is known which it did add: for a
+ * call with more than one outcome the one it got, else the first of them.
+ *
+ * @param  array{added: array<int, list<string>>, either: list<array{step: int, keys: list<?string>}>}  $predicted
+ * @param  array<array-key, string>  $got
+ * @return array<int, list<string>>
+ */
+function g392pSettled(array $predicted, array $got): array
+{
+    $added = $predicted['added'];
+    $take = function (string $key) use (&$got): void {
+        $at = array_search($key, $got, true);
+
+        if ($at !== false) {
+            unset($got[$at]);
+        }
+    };
+
+    foreach (array_merge(...$added) as $key) {
+        $take($key);
+    }
+
+    foreach ($predicted['either'] as ['step' => $k, 'keys' => $keys]) {
+        $given = array_values(array_intersect($got, array_filter($keys)))[0] ?? $keys[0];
+
+        if ($given === null) {
+            continue;
+        }
+
+        $added[$k][] = $given;
+        $take($given);
+    }
+
+    return $added;
+}
+
+/**
+ * Whether the first decision after the newest step on this approval id is a
+ * yes, and an assistant message that holds more than a question stands after
+ * it.
+ *
+ * @param  array<int, mixed>  $messages
+ */
+function g392pReplyAfterYes(array $messages, string $approvalId): bool
+{
+    $messages = array_values($messages);
+    $decision = null;
+
+    foreach (array_slice($messages, g392pLastToolStep($messages) + 1) as $message) {
+        if ($decision === true && $message instanceof AssistantMessage && ($message->content !== '' || $message->toolCalls !== [] || $message->toolApprovalRequests === [])) {
+            return true;
+        }
+
+        foreach ($message instanceof ToolResultMessage ? $message->toolApprovalResponses : [] as $response) {
+            if ($response->approvalId === $approvalId) {
+                $decision ??= $response->approved;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
+ * The reasons of every no stored after step $k to a question of an earlier
+ * step about this same call: its id, name and arguments, with no result of its
+ * id in that step's rows. Null when no such no is stored there.
+ *
+ * @param  list<array{calls: list<ToolCall>, requests: list<ToolApprovalRequest>, results: list<ToolResult>, responses: list<ToolApprovalResponse>}>  $steps
+ * @return ?list<string>
+ */
+function g392pNoBefore(array $steps, int $k, ToolCall $call): ?array
+{
+    $responses = array_merge(...array_column(array_slice($steps, $k), 'responses'));
+    $reasons = null;
+
+    foreach (array_slice($steps, 0, $k) as $step) {
+        $open = array_filter($step['calls'], fn (ToolCall $c): bool => $c->id === $call->id && $c->name === $call->name && g392pSorted($c->arguments()) === g392pSorted($call->arguments())) !== []
+            && array_filter($step['results'], fn (ToolResult $r): bool => $r->toolCallId === $call->id) === [];
+
+        foreach ($open ? $step['requests'] : [] as $request) {
+            foreach ($request->toolCallId === $call->id ? $responses : [] as $response) {
+                if ($response->approvalId === $request->approvalId && ! $response->approved) {
+                    $reasons = [...$reasons ?? [], ...in_array($response->reason, [null, ''], true) ? [] : [$response->reason]];
+                }
+            }
+        }
+    }
+
+    return $reasons;
 }
 
 /**
@@ -1123,6 +1368,111 @@ function g392pAdded(array $before, array $after): array
 }
 
 /**
+ * Whether the Responses request a resume over $history would send repeats a
+ * key: two calls of one message under one call_id or item id, or two outputs
+ * of the request under one call_id, counting the results the model says the
+ * resume adds. The Responses API takes one output per call_id.
+ *
+ * @param  list<mixed>  $history
+ * @param  array<int, list<string>>  $added
+ */
+function g392pResponsesRepeats(array $history, array $added): bool
+{
+    $repeats = fn (array $keys): bool => count($keys) !== count(array_unique($keys));
+    $outputs = [];
+
+    foreach (g392pSteps($history) as $k => $step) {
+        if ($repeats(array_map(fn (ToolCall $c): string => $c->resultId ?? $c->id, $step['calls']))
+            || $repeats(array_map(fn (ToolCall $c): string => $c->id, $step['calls']))) {
+            return true;
+        }
+
+        $callIdOf = [];
+
+        foreach ($step['calls'] as $call) {
+            $callIdOf[$call->id] = $call->resultId ?? $call->id;
+        }
+
+        foreach ($step['results'] as $result) {
+            $outputs[] = (string) ($result->toolCallResultId ?? $result->toolCallId);
+        }
+
+        foreach ($added[$k] ?? [] as $key) {
+            $id = json_decode(strstr($key, '|', true) ?: '[]', true)[0] ?? '';
+            $outputs[] = $callIdOf[$id] ?? $id;
+        }
+    }
+
+    return $repeats(array_filter($outputs, fn (string $o): bool => $o !== ''));
+}
+
+/**
+ * Whether Gemini's wire would credit a result of $history to a call that is
+ * not its own, or to none. Gemini sends a result under its tool name alone,
+ * and the results after a message of calls answer that message's calls of
+ * the name in order: the n-th result under a name answers the n-th call of
+ * it. A message that makes no call (a reply in text) leaves those calls
+ * answerable; a user turn between a call and a result separates them. A result whose id names a call is that call's; one whose id names no
+ * call, or that has none, may answer any call of its name, unless two calls
+ * of that name have no id, which nothing on the wire tells apart. Read from
+ * the wire format, not from the code that checks it.
+ *
+ * @param  list<mixed>  $history
+ */
+function g392pGeminiWireMispairs(array $history): bool
+{
+    $calls = null;
+    $earlier = [];
+    $seen = [];
+
+    foreach ($history as $message) {
+        if ($message instanceof AssistantMessage && $message->toolCalls !== []) {
+            foreach ($calls ?? [] as $call) {
+                $earlier[$call->id] = true;
+            }
+
+            $calls = $message->toolCalls;
+            $seen = [];
+
+            continue;
+        }
+
+        // A user turn between a call and a result separates them on the wire.
+        if ($message instanceof UserMessage) {
+            foreach ($calls ?? [] as $call) {
+                $earlier[$call->id] = true;
+            }
+
+            $calls = null;
+
+            continue;
+        }
+
+        if (! $message instanceof ToolResultMessage) {
+            continue;
+        }
+
+        foreach ($message->toolResults as $result) {
+            $ofName = array_values(array_filter($calls ?? [], fn (ToolCall $c): bool => $c->name === $result->toolName));
+            $n = $seen[$result->toolName] ?? 0;
+            $seen[$result->toolName] = $n + 1;
+            $lands = $ofName[$n] ?? null;
+            $ownCall = $result->toolCallId !== '' && array_filter($calls ?? [], fn (ToolCall $c): bool => $c->id === $result->toolCallId) !== [];
+            $withoutId = count(array_filter($ofName, fn (ToolCall $c): bool => $c->id === ''));
+
+            if ($lands === null
+                || ($ownCall && $lands->id !== $result->toolCallId)
+                || (! $ownCall && $result->toolCallId !== '' && isset($earlier[$result->toolCallId]))
+                || (! $ownCall && $withoutId > 1)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
  * One resume over $history on $path, checked against the model: the calls
  * that ran, the results added to each segment (and, on a stream, the events),
  * and afterwards every gated call answered by exactly one result of its own
@@ -1136,8 +1486,28 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
 {
     $predicted = g392pPredict($history);
     $before = count($ran);
-    $resumed = g392pResume($path, $history, $ran, $provider);
-    $done = fn (?string $violation, array $kept): array => ['violation' => $violation === null ? null : "{$label}: {$violation}", 'history' => $kept, 'predicted' => $predicted];
+    $done = fn (?string $violation, array $kept, bool $refused = false): array => ['violation' => $violation === null ? null : "{$label}: {$violation}", 'history' => $kept, 'predicted' => $predicted, 'refused' => $refused];
+    $sentBefore = count(Http::recorded());
+
+    try {
+        $resumed = g392pResume($path, $history, $ran, $provider);
+    } catch (PrismDuplicateToolCallId|PrismUnresolvedToolResult $refusal) {
+        // A refusal is acceptable only where the history, read as the wire
+        // reads it, cannot be paired, and only when nothing went over the wire
+        // and no tool ran.
+        $expected = $provider === 'openai'
+            ? $refusal instanceof PrismDuplicateToolCallId && g392pResponsesRepeats($history, g392pSettled($predicted, array_filter(array_merge([], ...array_column($predicted['either'], 'keys')))))
+            : $provider === 'gemini' && g392pGeminiWireMispairs($history);
+
+        if (! $expected) {
+            throw $refusal;
+        }
+
+        $sent = count(Http::recorded()) - $sentBefore;
+        $runs = array_slice($ran, $before);
+
+        return $done($sent === 0 && $runs === [] ? null : "refused after sending {$sent} request(s) and running ".json_encode($runs), $history, true);
+    }
 
     $gotRuns = array_slice($ran, $before);
     $wantRuns = $predicted['runs'];
@@ -1154,7 +1524,8 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
 
     if ($path === 'stream') {
         $got = array_map(fn (ToolResultEvent $e): string => g392pKey($e->toolResult->toolCallId, $e->toolResult->toolName, $e->toolResult->args, (string) $e->toolResult->result), $resumed['events']);
-        $want = array_merge(...array_values($predicted['added']) ?: [[]]);
+        $wanted = g392pSettled($predicted, $got);
+        $want = array_merge(...$wanted);
         sort($got);
         sort($want);
 
@@ -1168,7 +1539,7 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
             }
         }
 
-        $kept = g392pKeepStream($history, $resumed['events'], $predicted['added']);
+        $kept = g392pKeepStream($history, $resumed['events'], $wanted);
     } else {
         $kept = $resumed['history'];
         $actual = g392pAdded($history, $resumed['sent']);
@@ -1177,7 +1548,7 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
             return $done('invariant 5 (a recorded result was lost)', $kept);
         }
 
-        foreach ($predicted['added'] as $k => $want) {
+        foreach (g392pSettled($predicted, array_merge(...$actual['added'])) as $k => $want) {
             $got = $actual['added'][$k] ?? [];
             sort($got);
             sort($want);
@@ -1191,11 +1562,13 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
     $final = $path === 'stream' ? $kept : $resumed['sent'];
     $added = g392pAdded($history, $final);
 
-    foreach (g392pSteps($final) as $k => $step) {
+    $finalSteps = g392pBelonging(g392pSteps($final));
+
+    foreach ($finalSteps as $k => $step) {
         $answers = g392pAnswers($step['calls'], $step['results']);
 
         foreach ($step['calls'] as $i => $call) {
-            if (g392pIsGated($call->name) && ! isset($answers[$i])) {
+            if (g392pIsGated($call->name) && ! isset($answers[$i]) && ! g392pNamedByBothIds(array_slice($finalSteps, $k + 1), $call)) {
                 return $done("invariant 5 (one outcome per gated call): step {$k} call {$i} ({$call->id}) has none", $kept);
             }
         }
@@ -1310,14 +1683,14 @@ function g392pLastToolStep(array $messages): int
  */
 function g392pHistory(array $case): array
 {
-    $calls = array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['tool'], g392pStored($case, $call['token'], g392pCallArgs($case, $call['token']))), $case['calls']);
+    $calls = array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['tool'], g392pStored($case, $call['token'], g392pCallArgs($case, $call['token'])), "call_{$call['token']}"), $case['calls']);
     $requests = array_map(fn (array $r): ToolApprovalRequest => new ToolApprovalRequest($r['approvalId'], $r['toolCallId'], ToolApprovalRequest::ARGUMENTS_AS_SENT), $case['requests']);
     $responses = array_map(fn (array $r): ToolApprovalResponse => new ToolApprovalResponse($r['approvalId'], $r['approved'], $r['reason']), $case['responses']);
     $prior = [];
 
     foreach ($case['calls'] as $call) {
         if (in_array($call['token'], $case['prior'], true)) {
-            $prior[] = new ToolResult($call['id'], $call['tool'], g392pResultArgs($case, $call['token']), "prior:{$call['token']}");
+            $prior[] = new ToolResult($call['id'], $call['tool'], g392pResultArgs($case, $call['token']), "prior:{$call['token']}", "call_{$call['token']}");
         }
     }
 
@@ -1332,13 +1705,13 @@ function g392pHistory(array $case): array
 
         foreach ($earlier['calls'] as $call) {
             if (in_array($call['token'], $earlier['prior'], true)) {
-                $earlierPrior[] = new ToolResult($call['id'], $call['tool'], g392pResultArgs($case, $call['token']), "prior:{$call['token']}");
+                $earlierPrior[] = new ToolResult($call['id'], $call['tool'], g392pResultArgs($case, $call['token']), "prior:{$call['token']}", "call_{$call['token']}");
             }
         }
 
         $history[] = new AssistantMessage(
             '',
-            array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['tool'], g392pStored($case, $call['token'], g392pCallArgs($case, $call['token']))), $earlier['calls']),
+            array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['tool'], g392pStored($case, $call['token'], g392pCallArgs($case, $call['token'])), "call_{$call['token']}"), $earlier['calls']),
             [],
             array_map(fn (array $r): ToolApprovalRequest => new ToolApprovalRequest($r['approvalId'], $r['toolCallId'], ToolApprovalRequest::ARGUMENTS_AS_SENT), $earlier['requests']),
         );
@@ -1376,11 +1749,11 @@ function g392pHistory(array $case): array
 
     if ($refusal !== null) {
         if ($refusal['earlierArgless']) {
-            $history[] = new AssistantMessage('', [new ToolCall($refusal['id'], $refusal['tool'], g392pStored($case, 'none', []))]);
+            $history[] = new AssistantMessage('', [new ToolCall($refusal['id'], $refusal['tool'], g392pStored($case, 'none', []), 'call_none')]);
         }
 
-        $calls[] = new ToolCall($refusal['id'], $refusal['tool'], g392pStored($case, 'raw', ['raw' => $refusal['raw']]));
-        $prior[] = new ToolResult($refusal['id'], $refusal['tool'], [], "refused:{$refusal['raw']}");
+        $calls[] = new ToolCall($refusal['id'], $refusal['tool'], g392pStored($case, 'raw', ['raw' => $refusal['raw']]), 'call_raw');
+        $prior[] = new ToolResult($refusal['id'], $refusal['tool'], [], "refused:{$refusal['raw']}", 'call_raw');
 
         if ($refusal['approved']) {
             $requests[] = new ToolApprovalRequest('apr_r', $refusal['id'], ToolApprovalRequest::ARGUMENTS_AS_SENT);
@@ -1734,7 +2107,7 @@ function g392pCheckDirect(array $case, string $path): ?string
     $first = g392pModelResume($path, $history, $ran, $case['provider'], 'first resume');
     g392pRecordShapes($case, $first['predicted']);
 
-    if ($first['violation'] !== null) {
+    if ($first['violation'] !== null || $first['refused']) {
         return $first['violation'];
     }
 
@@ -1769,6 +2142,10 @@ function g392pCheckRepeat(array $case, array $history, array $ran, string $provi
 
         if ($again['violation'] !== null) {
             return $again['violation'];
+        }
+
+        if (array_filter(g392pAdded([...$history, $extra], $again['history'])['added']) !== []) {
+            return "invariant 5 (repeat resume on {$path}): a call got a result it did not get before";
         }
     }
 
@@ -1816,7 +2193,9 @@ function g392pRecordShapes(array $case, array $predicted): void
         'row-tool' => in_array('tool', array_column($case['rows'] ?? [], 'kind'), true),
         'rows-repeated' => ($case['rows'] ?? []) !== [] && $predicted['repeated'],
         'earlier-replaced' => $replaced,
-        'earlier-approved' => $replaced && array_filter($case['earlier']['responses'] ?? [], fn (array $r): bool => $r['approved']) !== [],
+        'earlier-approved' => $predicted['yesBefore'],
+        'earlier-result-later' => $predicted['resultLater'],
+        'text-after-yes' => $predicted['replied'],
         'repeated-approval-id' => g392pOnlyApprovalIdsRepeat($case),
         'refusal-earlier-argless' => ($case['refusal']['earlierArgless'] ?? false) === true,
         'refusal-repeated-id' => isset($case['refusal']) && in_array($case['refusal']['id'], array_column($case['calls'], 'id'), true),
@@ -1900,7 +2279,7 @@ function g392pShrink(array $case, callable $check): array
  */
 function g392pDirectShapes(): array
 {
-    $shapes = ['approval-reused-decided-after', 'approval-reused-decided-before', 'args-identical-across-steps', 'args-identical-same-step', 'args-none-text', 'args-spaced', 'args-string', 'args-string-reused-id', 'denied', 'earlier-approved', 'earlier-replaced', 'forged-later-other-id', 'forged-later-same-id', 'prior', 'ran', 'refusal-earlier-argless', 'refusal-repeated-id', 'repeated', 'repeated-approval-id', 'result-args-diverge', 'results-rows-repeated-id', 'row-assistant', 'row-system', 'row-tool', 'row-user', 'rows-repeated', 'shared-id-partial', 'undecided'];
+    $shapes = ['approval-reused-decided-after', 'approval-reused-decided-before', 'args-identical-across-steps', 'args-identical-same-step', 'args-none-text', 'args-spaced', 'args-string', 'args-string-reused-id', 'denied', 'earlier-approved', 'earlier-replaced', 'earlier-result-later', 'forged-later-other-id', 'forged-later-same-id', 'prior', 'ran', 'refusal-earlier-argless', 'refusal-repeated-id', 'repeated', 'repeated-approval-id', 'result-args-diverge', 'results-rows-repeated-id', 'row-assistant', 'row-system', 'row-tool', 'row-user', 'rows-repeated', 'shared-id-partial', 'text-after-yes', 'undecided'];
 
     foreach (['assistant_text', 'assistant_call', 'user', 'system', 'tool_empty', 'tool_result'] as $kind) {
         foreach (['before_decision', 'after_decision'] as $when) {
@@ -1956,6 +2335,221 @@ function g392pForAll(string $name, int $salt, callable $generate, callable $chec
     }
 }
 
+/**
+ * A step whose decided calls go out once, and then again after a later step,
+ * without the results of the first send being stored. Nothing here predicts
+ * a text: what ran in the first send is what the tools recorded.
+ *
+ * @return array{calls: list<array{id: string, token: string}>, stored: list<string>, requests: list<array{approvalId: string, toolCallId: string}>, responses: list<array{approvalId: string, approved: bool, reason: ?string}>, open: bool}
+ */
+function g392pTwoSends(G392PropertyRng $rng): array
+{
+    $case = ['calls' => [], 'stored' => [], 'requests' => [], 'responses' => [], 'open' => $rng->chance(0.5)];
+
+    for ($i = 0, $n = $rng->int(1, 4); $i < $n; $i++) {
+        $id = "id_{$i}";
+        $case['calls'][] = ['id' => $id, 'token' => "t{$i}"];
+
+        if ($rng->chance(0.2)) {
+            $case['stored'][] = "t{$i}";
+        }
+
+        if ($rng->chance(0.9)) {
+            $case['requests'][] = ['approvalId' => "apr_{$i}", 'toolCallId' => $id];
+        }
+
+        if ($rng->chance(0.75)) {
+            $case['responses'][] = ['approvalId' => "apr_{$i}", 'approved' => $rng->chance(0.7), 'reason' => $rng->chance(0.4) ? 'as discussed' : null];
+        }
+    }
+
+    return $case;
+}
+
+/**
+ * Checks what the tools recorded and what went over the wire, and nothing
+ * else: no call of the earlier step runs in the second send, every call on
+ * the wire has one result, and no call that ran is reported as not run.
+ *
+ * @param  array{calls: list<array{id: string, token: string}>, stored: list<string>, requests: list<array{approvalId: string, toolCallId: string}>, responses: list<array{approvalId: string, approved: bool, reason: ?string}>, open: bool}  $case
+ */
+function g392pCheckTwoSends(array $case, string $path): ?string
+{
+    $call = fn (string $id, string $token): ToolCall => new ToolCall($id, 'gate_x', ['token' => $token], "call_{$token}");
+    $result = fn (string $id, string $token): ToolResult => new ToolResult($id, 'gate_x', ['token' => $token], "stored:{$token}", "call_{$token}");
+    $history = [
+        new UserMessage('Do the things'),
+        new AssistantMessage('', array_map(fn (array $c): ToolCall => $call($c['id'], $c['token']), $case['calls']), [], array_map(fn (array $r): ToolApprovalRequest => new ToolApprovalRequest($r['approvalId'], $r['toolCallId'], ToolApprovalRequest::ARGUMENTS_AS_SENT), $case['requests'])),
+        new ToolResultMessage(
+            array_map(fn (array $c): ToolResult => $result($c['id'], $c['token']), array_values(array_filter($case['calls'], fn (array $c): bool => in_array($c['token'], $case['stored'], true)))),
+            array_map(fn (array $r): ToolApprovalResponse => new ToolApprovalResponse($r['approvalId'], $r['approved'], $r['reason']), $case['responses']),
+        ),
+    ];
+
+    $first = [];
+    g392pResume($path, $history, $first, 'openai');
+
+    $second = [];
+    g392pResume($path, [
+        ...$history,
+        new AssistantMessage('', [$call('id_later', 'later')], [], $case['open'] ? [new ToolApprovalRequest('apr_later', 'id_later', ToolApprovalRequest::ARGUMENTS_AS_SENT)] : []),
+        new ToolResultMessage($case['open'] ? [] : [$result('id_later', 'later')], $case['open'] ? [new ToolApprovalResponse('apr_later', true)] : []),
+        new UserMessage('And now?'),
+    ], $second, 'openai');
+
+    if ($second !== ($case['open'] ? ['later'] : [])) {
+        return 'the second send ran '.json_encode($second).' after the first ran '.json_encode($first);
+    }
+
+    $tokens = [];
+    $outputs = [];
+
+    foreach (Http::recorded()->last()[0]->data()['input'] as $item) {
+        if (($item['type'] ?? null) === 'function_call') {
+            $tokens[$item['call_id']][] = json_decode((string) $item['arguments'], true)['token'];
+        } elseif (($item['type'] ?? null) === 'function_call_output') {
+            $outputs[$item['call_id']][] = $item['output'];
+        }
+    }
+
+    if (count($tokens) !== count($case['calls']) + 1 || array_diff_key($tokens, $outputs) !== [] || array_diff_key($outputs, $tokens) !== []) {
+        return 'calls and results on the wire differ: '.json_encode([$tokens, $outputs]);
+    }
+
+    foreach ($tokens as $id => $names) {
+        if (count($names) !== 1 || count($outputs[$id]) !== 1) {
+            return "one call, one result: {$id} has ".json_encode([$names, $outputs[$id]]);
+        }
+
+        $notRun = str_contains((string) $outputs[$id][0], 'not run');
+
+        if ($notRun && in_array($names[0], $first, true)) {
+            return "{$names[0]} ran, and its result says ".json_encode($outputs[$id][0]);
+        }
+
+        G392PropertyFake::$seen[$notRun ? 'not-run' : (in_array($names[0], $first, true) ? 'ran' : 'other')] = true;
+    }
+
+    return null;
+}
+
+/**
+ * Two steps whose calls share their own ids and differ in the second one. Each
+ * call of the first has an output, or one of Prism's texts, or such a text and
+ * its output behind the second step. Each call of the second ran, or waits with
+ * a yes or a no.
+ *
+ * @return array{provider: string, earlier: list<array{id: string, token: string, has: string, text: string}>, later: list<array{id: string, token: string, is: string}>, isLateFirst: bool}
+ */
+function g392pTextGivesWay(G392PropertyRng $rng): array
+{
+    $case = ['provider' => $rng->pick(['gemini', 'openai']), 'earlier' => [], 'later' => [], 'isLateFirst' => $rng->chance(0.5)];
+
+    for ($i = 0, $n = $rng->int(1, 3); $i < $n; $i++) {
+        $has = $rng->pick(['late', 'late', 'output', 'text']);
+        $text = $rng->pick([G392P_LATER_STEP, G392P_NO_DECISION, G392P_REPEATED, G392P_NO_RESULT, G392P_MORE_QUESTIONS, G392P_NAMES_NO_CALL]);
+        $case['earlier'][] = ['id' => "id_{$i}", 'token' => "a{$i}", 'has' => $has, 'text' => $text];
+
+        if ($i === 0 || $has === 'late' || $rng->chance(0.5)) {
+            $case['later'][] = ['id' => "id_{$i}", 'token' => $rng->chance(0.4) ? "a{$i}" : "b{$i}", 'is' => $rng->pick(['ran', 'yes', 'yes', 'no'])];
+        }
+    }
+
+    return $case;
+}
+
+/**
+ * Checks only what the tools recorded and what the request holds under which
+ * call: each output of a call stands under that call, once, and under no other.
+ * No rule of the pairing is repeated here.
+ *
+ * @param  array{provider: string, earlier: list<array{id: string, token: string, has: string, text: string}>, later: list<array{id: string, token: string, is: string}>, isLateFirst: bool}  $case
+ */
+function g392pCheckTextGivesWay(array $case, string $path): ?string
+{
+    $call = fn (array $c, string $step): ToolCall => new ToolCall($c['id'], 'gate_x', ['token' => $c['token']], "{$step}_{$c['id']}");
+    $result = fn (array $c, string $step, string $text): ToolResult => new ToolResult($c['id'], 'gate_x', ['token' => $c['token']], $text, "{$step}_{$c['id']}");
+    $late = array_map(fn (array $c): ToolResult => $result($c, 'earlier', "late:{$c['token']}"), array_values(array_filter($case['earlier'], fn (array $c): bool => $c['has'] === 'late')));
+    $own = array_map(fn (array $c): ToolResult => $result($c, 'later', "paid:{$c['id']}"), array_values(array_filter($case['later'], fn (array $c): bool => $c['is'] === 'ran')));
+    $messages = [
+        new UserMessage('Do the things'),
+        new AssistantMessage('', array_map(fn (array $c): ToolCall => $call($c, 'earlier'), $case['earlier'])),
+        new ToolResultMessage(array_map(fn (array $c): ToolResult => $result($c, 'earlier', $c['has'] === 'output' ? "output:{$c['token']}" : $c['text']), $case['earlier'])),
+        new UserMessage('Go on'),
+        new AssistantMessage('', array_map(fn (array $c): ToolCall => $call($c, 'later'), $case['later']), [], array_map(fn (array $c): ToolApprovalRequest => new ToolApprovalRequest("apr_{$c['id']}", $c['id'], ToolApprovalRequest::ARGUMENTS_AS_SENT), $case['later'])),
+        new ToolResultMessage($case['isLateFirst'] ? [...$late, ...$own] : [...$own, ...$late], array_map(fn (array $c): ToolApprovalResponse => new ToolApprovalResponse("apr_{$c['id']}", $c['is'] !== 'no'), $case['later'])),
+    ];
+    $want = [
+        ...array_map(fn (array $c): array => [$c['token'], match ($c['has']) {
+            'late' => "late:{$c['token']}",
+            'output' => "output:{$c['token']}",
+            default => $c['text'],
+        }], $case['earlier']),
+        ...array_map(fn (array $c): array => [$c['token'], match ($c['is']) {
+            'ran' => "paid:{$c['id']}",
+            'yes' => "ran:{$c['token']}",
+            default => G392P_DENIED,
+        }], $case['later']),
+    ];
+    $runs = array_column(array_filter($case['later'], fn (array $c): bool => $c['is'] === 'yes'), 'token');
+
+    // What a streaming caller stores is not built here, so a stream is sent once.
+    foreach ($path === 'stream' ? [$runs] : [$runs, []] as $send => $wanted) {
+        $ran = [];
+        $messages = [...g392pResume($path, $messages, $ran, $case['provider'])['history'], new UserMessage('And now?')];
+        $read = g392pOutputsOnWire(Http::recorded()->last()[0]->data());
+
+        if ($ran !== $wanted || $read !== $want) {
+            return "send {$send} ran ".json_encode($ran).' and holds '.json_encode($read).', wanted '.json_encode([$wanted, $want]);
+        }
+    }
+
+    $later = array_column($case['later'], 'is', 'id');
+
+    foreach ($case['earlier'] as $c) {
+        G392PropertyFake::$seen[$c['has'] === 'late' ? ($later[$c['id']] === 'ran' ? 'late-ran' : 'late-waits') : $c['has']] = true;
+    }
+
+    if (in_array('no', $later, true)) {
+        G392PropertyFake::$seen['denied'] = true;
+    }
+
+    return null;
+}
+
+/**
+ * Each call of a request in its order, with the outputs the provider reads for
+ * it: by the call_id for OpenAI, by the place in its step for Gemini.
+ *
+ * @param  array<string, mixed>  $body
+ * @return list<list<mixed>>
+ */
+function g392pOutputsOnWire(array $body): array
+{
+    $read = [];
+    $open = [];
+
+    foreach ($body['input'] ?? [] as $item) {
+        if (($item['type'] ?? null) === 'function_call') {
+            $read[$item['call_id']] = [json_decode((string) $item['arguments'], true)['token'], ...$read[$item['call_id']] ?? []];
+        } elseif (($item['type'] ?? null) === 'function_call_output') {
+            $read[$item['call_id']][] = $item['output'];
+        }
+    }
+
+    foreach ($body['contents'] ?? [] as $content) {
+        foreach ($content['parts'] as $part) {
+            if (isset($part['functionCall'])) {
+                $open[] = array_push($read, [$part['functionCall']['args']['token']]) - 1;
+            } elseif (isset($part['functionResponse'])) {
+                $read[array_shift($open) ?? 'no call'][] = json_decode((string) $part['functionResponse']['response']['content'], true);
+            }
+        }
+    }
+
+    return array_values($read);
+}
+
 beforeEach(function (): void {
     config()->set('prism.providers.gemini.api_key', 'not-a-key');
     config()->set('prism.providers.openai.api_key', 'not-a-key');
@@ -1974,7 +2568,7 @@ it('pairs every approval with its own call on resume, and nothing runs twice', f
     g392pForAll("direct history, {$path}", $salt, g392pGenerate(...), fn (array $case): ?string => g392pCheckDirect($case, $path));
 })->with('g392p resume paths');
 
-it('pairs approvals for a Gemini step (ids are function names) from the provider step to a repeat resume', function (): void {
+it('pairs approvals for a Gemini step, each call with an id of its own, from the provider step to a repeat resume', function (): void {
     $generate = function (G392PropertyRng $rng): array {
         $parts = [];
 
@@ -1996,7 +2590,15 @@ it('pairs approvals for a Gemini step (ids are function names) from the provider
         $step = Prism::text()->using('gemini', 'test-model')->withTools(g392pTools($ran))->withMaxSteps(3)
             ->withPrompt('Do the things')->asText();
 
-        $calls = array_map(fn (array $p): array => ['id' => $p['tool'], 'tool' => $p['tool'], 'token' => $p['token']], $case['parts']);
+        // Each call is reported with an id of its own, whatever the provider
+        // gave; the model pairs by those ids.
+        $reported = array_map(fn (ToolCall $c): string => $c->id, $step->steps->first()->toolCalls);
+
+        if (count($reported) !== count($case['parts']) || count(array_unique($reported)) !== count($reported)) {
+            return 'provider step reported call ids '.json_encode($reported).' for '.count($case['parts']).' calls';
+        }
+
+        $calls = array_map(fn (array $p, string $id): array => ['id' => $id, 'tool' => $p['tool'], 'token' => $p['token']], $case['parts'], $reported);
         $gatedCalls = array_values(array_filter($calls, fn (array $c): bool => g392pIsGated($c['tool'])));
         $ungated = array_values(array_column(array_filter($calls, fn (array $c): bool => ! g392pIsGated($c['tool'])), 'token'));
 
@@ -2036,8 +2638,16 @@ it('pairs approvals for a Gemini step (ids are function names) from the provider
         return g392pCheckRepeat($model, $resumed['history'], $ran);
     };
 
-    g392pForAll('gemini provider step', 4, $generate, $check, shrinkable: false, mustSee: ['denied', 'ran', 'repeated', 'undecided']);
+    g392pForAll('gemini provider step', 4, $generate, $check, shrinkable: false, mustSee: ['denied', 'ran', 'undecided']);
 });
+
+it('gives every call one result on the wire that fits what the tools recorded', function (string $path, int $salt): void {
+    g392pForAll("two sends, {$path}", $salt + 4, g392pTwoSends(...), fn (array $case): ?string => g392pCheckTwoSends($case, $path), shrinkable: false, mustSee: ['not-run', 'other', 'ran']);
+})->with('g392p resume paths');
+
+it('gives an output stored late to the call it is of, in place of a text, and never to a later call with the same id', function (string $path, int $salt): void {
+    g392pForAll("a text gives way, {$path}", $salt + 7, g392pTextGivesWay(...), fn (array $case): ?string => g392pCheckTextGivesWay($case, $path), shrinkable: false, mustSee: ['denied', 'late-ran', 'late-waits', 'output', 'text']);
+})->with('g392p resume paths');
 
 it('runs an approved call once when a resume is retried after a failed send', function (): void {
     $ran = [];

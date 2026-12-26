@@ -6,9 +6,17 @@ namespace Prism\Prism\Providers\OpenAI\Maps;
 
 use Exception;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Exceptions\PrismDuplicateToolCallId;
+use Prism\Prism\Exceptions\PrismInvalidToolCallId;
 use Prism\Prism\Exceptions\PrismStoredContentRefused;
+use Prism\Prism\Exceptions\PrismUnresolvedToolResult;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Providers\OpenAI\Support\ResponsesEvent;
+use Prism\Prism\Support\CallsWithoutCallId;
+use Prism\Prism\Support\MessageFields;
 use Prism\Prism\Support\ReplayGuards;
+use Prism\Prism\Support\StoredCitations;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -16,11 +24,18 @@ use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 class MessageMap
 {
     /** @var array<int, mixed> */
     protected array $mappedMessages = [];
+
+    /** @var array<int, list<?string>> per mapped function_call, the ids of the call it holds */
+    protected array $callNames = [];
+
+    /** @var array<int, true> the places where an assistant message begins, one that sends no item too */
+    protected array $assistantBegins = [];
 
     /**
      * @param  array<int, Message>  $messages
@@ -28,11 +43,13 @@ class MessageMap
      */
     public function __construct(
         protected array $messages,
-        protected array $systemPrompts
+        protected array $systemPrompts,
+        protected bool $continuesStoredResponse = false,
+        protected bool $everyResultPairs = true,
     ) {
         $this->messages = array_merge(
             $this->systemPrompts,
-            $this->messages
+            CallsWithoutCallId::pairedByTheirOwnId($this->messages)
         );
     }
 
@@ -46,7 +63,121 @@ class MessageMap
             $this->messages
         );
 
+        $this->refuseOutputsAnsweringNoCall($this->mappedMessages);
+
         return $this->mappedMessages;
+    }
+
+    /**
+     * Refuses a reply that a request would refuse once it is stored, each of
+     * its calls with a result.
+     *
+     * @throws PrismStoredContentRefused
+     */
+    public static function refuseUnsendable(AssistantMessage $reply): void
+    {
+        $callId = fn (ToolCall $toolCall): string => $toolCall->resultId ?? $toolCall->id;
+        $results = new ToolResultMessage(array_values(array_map(
+            fn (ToolCall $toolCall): ToolResult => new ToolResult($toolCall->id, $toolCall->name, [], '', $callId($toolCall)),
+            $reply->toolCalls,
+        )));
+
+        ReplayGuards::refuseUnsendable($reply->toolCalls, $callId, fn (): array => (new self([$reply, $results], []))());
+    }
+
+    /**
+     * A function_call or function_call_output with no call_id is invalid, and
+     * two outputs for one function_call with no assistant message between them
+     * cannot be told apart: both refused,
+     * also when the request continues a stored response. A later function_call
+     * can use the call_id again once the one before it has its output. Otherwise
+     * an output answers the function_call sent before it under the same
+     * call_id: that is the only key on the wire, so it alone is judged. One
+     * whose call_id is that of no function_call sent before it answers
+     * nothing and is refused, unless the request continues a stored response
+     * (`previous_response_id`) and the output names no call of the request at
+     * all: then it answers a call the provider holds. Without
+     * $everyResultPairs only the ids are checked, and the provider decides.
+     *
+     * @param  array<int, mixed>  $items
+     *
+     * @throws PrismDuplicateToolCallId
+     * @throws PrismInvalidToolCallId
+     * @throws PrismUnresolvedToolResult
+     */
+    protected function refuseOutputsAnsweringNoCall(array $items): void
+    {
+        $usable = fn (mixed $name): bool => ! ToolCallIds::isEmpty($name);
+        $namesOf = fn (int $index, array $item): array => array_values(array_filter(
+            [$item['id'] ?? null, $item['call_id'] ?? null, ...($this->callNames[$index] ?? [])],
+            $usable,
+        ));
+        $everyName = [];
+
+        foreach ($items as $index => $item) {
+            if (is_array($item) && ($item['type'] ?? null) === 'function_call') {
+                foreach ($namesOf($index, $item) as $name) {
+                    $everyName[$name] = true;
+                }
+            }
+        }
+
+        $sent = [];
+        $answered = $answeredHere = [];
+
+        foreach ($items as $index => $item) {
+            // As ReplayableMessages does it: two outputs compete only where no
+            // assistant message stands between them.
+            if (isset($this->assistantBegins[$index])) {
+                $answeredHere = [];
+            }
+
+            $type = is_array($item) ? ($item['type'] ?? null) : null;
+
+            if ($type !== 'function_call' && $type !== 'function_call_output') {
+                continue;
+            }
+
+            $callId = $item['call_id'] ?? null;
+
+            if (! $usable($callId)) {
+                throw new PrismInvalidToolCallId;
+            }
+
+            if (! $this->everyResultPairs) {
+                continue;
+            }
+
+            if ($type === 'function_call') {
+                if (isset($sent[$callId]) && ! isset($answered[$callId])) {
+                    throw new PrismDuplicateToolCallId;
+                }
+
+                unset($answered[$callId]);
+                $sent[$callId] = [...$sent[$callId] ?? [], ...$namesOf($index, $item)];
+
+                continue;
+            }
+
+            // Its call was cut away with the start of the conversation.
+            if ($sent === []) {
+                continue;
+            }
+
+            if (isset($answeredHere[$callId])) {
+                throw new PrismDuplicateToolCallId;
+            }
+
+            $answered[$callId] = $answeredHere[$callId] = true;
+
+            if (isset($sent[$callId])) {
+                continue;
+            }
+
+            if (! $this->continuesStoredResponse || isset($everyName[$callId])) {
+                throw new PrismUnresolvedToolResult;
+            }
+        }
     }
 
     protected function mapMessage(Message $message): void
@@ -89,15 +220,18 @@ class MessageMap
 
     protected function mapUserMessage(UserMessage $message): void
     {
-        $this->mappedMessages[] = [
+        $mapped = [
             'role' => 'user',
             'content' => [
                 ['type' => 'input_text', 'text' => $message->text()],
                 ...self::mapImageParts($message->images()),
                 ...self::mapDocumentParts($message->documents()),
             ],
-            ...$message->additionalAttributes,
         ];
+
+        // The message's own attributes go with it, but never as a field the
+        // mapping writes or one that says what the item is, in any spelling.
+        $this->mappedMessages[] = [...$mapped, ...MessageFields::without($message->additionalAttributes, array_keys($mapped))];
     }
 
     /**
@@ -120,6 +254,8 @@ class MessageMap
 
     protected function mapAssistantMessage(AssistantMessage $message): void
     {
+        $this->assistantBegins[count($this->mappedMessages)] = true;
+
         $outputItems = $message->additionalContent['output_items'] ?? null;
 
         if (is_array($outputItems) && $outputItems !== []) {
@@ -144,8 +280,11 @@ class MessageMap
                 }
 
                 foreach ($toolCalls as $toolCall) {
+                    $this->callNames[count($this->mappedMessages)] = [$toolCall->id, $toolCall->resultId];
                     $this->mappedMessages[] = [
-                        'id' => $toolCall->id,
+                        // An item id is optional: only the provider's own is sent, not a
+                        // call_id in its place or one made here for a streamed call.
+                        ...($toolCall->id === $toolCall->resultId || str_starts_with($toolCall->id, 'openai_') ? [] : ['id' => $toolCall->id]),
                         'call_id' => $toolCall->resultId,
                         'type' => 'function_call',
                         'name' => $toolCall->name,
@@ -166,8 +305,10 @@ class MessageMap
                 ],
             ];
 
-            if (isset($message->additionalContent['citations'])) {
-                $mappedMessage['content'][0]['annotations'] = CitationsMapper::mapToOpenAI($message->additionalContent['citations'][0])['annotations'];
+            $citations = StoredCitations::of($message);
+
+            if ($citations !== []) {
+                $mappedMessage['content'][0]['annotations'] = CitationsMapper::mapToOpenAI($citations[0])['annotations'];
             }
 
             $this->mappedMessages[] = $mappedMessage;
@@ -187,11 +328,17 @@ class MessageMap
                 /** @var array<string, mixed> $item */
                 $item = OutputItems::normalize($item);
 
+                // The provider's own message, so the assistant's: a request has to say it.
+                if ($item['type'] === 'message') {
+                    $item['role'] ??= 'assistant';
+                }
+
                 // The arguments go out as the call's own, the same replay every
                 // other path sends (unusable arguments as none), never as the
                 // stored text: what was compared is what is sent.
                 if (isset($held[$key])) {
                     $item['arguments'] = $held[$key]->replayableArgumentsText();
+                    $this->callNames[count($this->mappedMessages)] = [$held[$key]->id, $held[$key]->resultId];
                 }
 
                 $this->mappedMessages[] = $item;
@@ -206,7 +353,8 @@ class MessageMap
      * call. Results pair by call_id, so an item sharing only an item id holds
      * no call. (The item id itself is the provider's reference and may arrive
      * after the call was named, so it is not compared.) A stored message item
-     * is the assistant's own, and says so. Anything else would tell the
+     * is the assistant's own, and says so (in a turn without a call it can
+     * leave that out), and no stored item is a client tool result. Anything else would tell the
      * provider something about the turn that is not what it was, and the
      * request is refused.
      *
@@ -231,14 +379,26 @@ class MessageMap
             $toolCalls,
         );
         $pairs = [];
+        $holdsCall = $toolCalls !== [] || OutputItems::hasFunctionCall($outputItems);
 
         foreach ($outputItems as $itemKey => $item) {
+            // A client tool result is never part of an assistant turn.
+            if (is_array($item) && ($item['type'] ?? null) === 'function_call_output') {
+                throw new PrismStoredContentRefused;
+            }
+
             if (! OutputItems::isReplayable($item)) {
                 continue;
             }
 
             /** @var array<string, mixed> $item */
-            if ($item['type'] === 'message' && ($item['role'] ?? null) !== 'assistant') {
+            // An item says what it is, whose it is and which call it is once:
+            // a second spelling could be read in place of the first.
+            if (MessageFields::respells($item, [...MessageFields::RESERVED, 'call_id']) || ! ResponsesEvent::isItem($item)) {
+                throw new PrismStoredContentRefused;
+            }
+
+            if ($item['type'] === 'message' && ($item['role'] ?? ($holdsCall ? null : 'assistant')) !== 'assistant') {
                 throw new PrismStoredContentRefused;
             }
 

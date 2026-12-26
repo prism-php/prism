@@ -76,7 +76,7 @@ class Structured
                 id: data_get($data, 'id'),
                 model: data_get($data, 'model'),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [],
             structured: $parsed ?? [],

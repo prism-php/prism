@@ -20,6 +20,8 @@ composer require particle-academy/prism
 
 This command will download Prism and its dependencies into your project.
 
+To update later, run `composer update particle-academy/prism -W`. If you use `particle-academy/prism-harness`, name both packages in one command.
+
 ## Step 2: Publish the Configuration
 
 Publish the configuration file:

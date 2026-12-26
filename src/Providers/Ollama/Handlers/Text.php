@@ -7,11 +7,13 @@ namespace Prism\Prism\Providers\Ollama\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\Ollama\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Ollama\Concerns\MapsUsage;
 use Prism\Prism\Providers\Ollama\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Ollama\Maps\MessageMap;
 use Prism\Prism\Providers\Ollama\Maps\ToolMap;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -88,13 +90,13 @@ class Text
      */
     protected function handleToolCalls(array $data, Request $request): Response
     {
-        $toolCalls = $this->mapToolCalls(data_get($data, 'message.tool_calls', []));
+        $toolCalls = $this->mapToolCalls(data_get($data, 'message.tool_calls', []), $request->messages());
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
-        $this->addStep($data, $request, $toolResults);
+        $this->addStep($data, $request, $toolResults, $toolCalls);
 
         $request->addMessage(new AssistantMessage(
             data_get($data, 'message.content') ?? '',
@@ -129,13 +131,14 @@ class Text
     /**
      * @param  array<string, mixed>  $data
      * @param  ToolResult[]  $toolResults
+     * @param  ToolCall[]|null  $toolCalls  the calls as the step ran them, so each keeps its id
      */
-    protected function addStep(array $data, Request $request, array $toolResults = []): void
+    protected function addStep(array $data, Request $request, array $toolResults = [], ?array $toolCalls = null): void
     {
         $this->responseBuilder->addStep(new Step(
             text: data_get($data, 'message.content') ?? '',
             finishReason: $this->mapFinishReason($data),
-            toolCalls: $this->mapToolCalls(data_get($data, 'message.tool_calls', []) ?? []),
+            toolCalls: $toolCalls ?? $this->mapToolCalls(data_get($data, 'message.tool_calls', []) ?? [], $request->messages()),
             toolResults: $toolResults,
             providerToolCalls: [],
             usage: $this->mapUsage($data),
@@ -143,7 +146,7 @@ class Text
                 id: '',
                 model: $request->model(),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [],
             raw: $data,
@@ -153,14 +156,18 @@ class Text
 
     /**
      * @param  array<int, array<string, mixed>>  $toolCalls
+     * @param  array<int, Message>  $history  the request's messages, whose ids a call's id must not repeat
      * @return array<int, ToolCall>
      */
-    protected function mapToolCalls(array $toolCalls): array
+    protected function mapToolCalls(array $toolCalls, array $history = []): array
     {
-        return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id') ?? '',
-            name: data_get($toolCall, 'function.name'),
+        $toolCalls = array_values($toolCalls);
+        $ids = ToolCallIds::received(array_map(fn (array $toolCall): mixed => data_get($toolCall, 'id'), $toolCalls), 'ol', ToolCallIds::held($history));
+
+        return array_map(fn (array $toolCall, string $id): ToolCall => new ToolCall(
+            id: $id,
+            name: ToolCallIds::receivedName(data_get($toolCall, 'function.name')),
             arguments: data_get($toolCall, 'function.arguments'),
-        ), $toolCalls);
+        ), $toolCalls, $ids);
     }
 }

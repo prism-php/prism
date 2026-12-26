@@ -47,6 +47,7 @@ use Prism\Prism\Moderation\Response as ModerationResponse;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 
@@ -65,6 +66,17 @@ abstract class Provider implements ProjectsRequestPayload
     public function projectPayload(TextRequest|StructuredRequest $request, string $mode): ?array
     {
         return null;
+    }
+
+    /**
+     * @internal Tells the request which key its wire format pairs a tool
+     * result by: the tool call's id, unless the provider sends a format that
+     * pairs otherwise. Every send marks the request afresh, so a request sent
+     * through another provider before is checked in this one's format.
+     */
+    public function markRequestFormat(TextRequest|StructuredRequest $request): void
+    {
+        $request->pairsToolResultsBy(ToolCallIds::pairingFor(self::class));
     }
 
     public function text(TextRequest $request): TextResponse

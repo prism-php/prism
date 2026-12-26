@@ -9,6 +9,7 @@ use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\Support\Payload;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -114,7 +115,7 @@ class MessageMap
 
                 return self::withoutEmptyValues([
                     'type' => 'tool_result',
-                    'tool_call_id' => $toolResult->toolCallId,
+                    'tool_call_id' => ToolCallIds::sent($toolResult->toolCallId),
                     'content' => $toolResult->result,
                     'cache_control' => $isLastResult ? $cacheControl : null,
                 ]);
@@ -129,7 +130,7 @@ class MessageMap
             foreach ($toolResults as $toolResult) {
                 $this->mappedMessages[] = [
                     'role' => 'tool',
-                    'tool_call_id' => $toolResult->toolCallId,
+                    'tool_call_id' => ToolCallIds::sent($toolResult->toolCallId),
                     'content' => $toolResult->result,
                 ];
             }
@@ -173,7 +174,7 @@ class MessageMap
         $cacheTtl = $message->providerOptions('cacheTtl');
 
         $toolCalls = array_map(fn (ToolCall $toolCall): array => [
-            'id' => $toolCall->id,
+            'id' => ToolCallIds::sent($toolCall->id),
             'type' => 'function',
             'function' => [
                 'name' => $toolCall->name,

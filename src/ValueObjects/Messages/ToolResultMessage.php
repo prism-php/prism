@@ -10,6 +10,7 @@ use Prism\Prism\Concerns\HasCacheHint;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Contracts\DeclaresCacheStability;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\StoredEntries;
 use Prism\Prism\ValueObjects\ToolApprovalResponse;
 use Prism\Prism\ValueObjects\ToolResult;
 
@@ -51,7 +52,10 @@ class ToolResultMessage implements Arrayable, DeclaresCacheStability, Message
         return [
             'type' => 'tool_result',
             'tool_results' => array_map(fn (ToolResult $toolResult): array => $toolResult->toArray(), $this->toolResults),
-            'tool_approval_responses' => array_map(fn (ToolApprovalResponse $response): array => $response->toArray(), $this->toolApprovalResponses),
+            'tool_approval_responses' => array_replace($this->toolApprovalResponses, array_map(
+                fn (ToolApprovalResponse $response): array => $response->toArray(),
+                StoredEntries::of($this->toolApprovalResponses, ToolApprovalResponse::class),
+            )),
         ];
     }
 }

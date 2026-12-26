@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Contracts\Message;
-use Prism\Prism\Exceptions\PrismStoredContentRefused;
+use Prism\Prism\Exceptions\PrismDuplicateToolCallId;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
@@ -21,9 +21,7 @@ use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 
 /*
- * Each tool call is decided by its own approval. A provider can return two
- * calls in one step with the same id (Gemini uses the function name as the
- * id), so the id cannot tell their approvals apart. A step whose call ids, or
+ * Each tool call is decided by its own approval. A step whose call ids, or
  * whose approval requests' call ids, repeat is denied: no gated call in it
  * runs, whatever was decided.
  *
@@ -161,7 +159,17 @@ beforeEach(function (): void {
     Http::preventStrayRequests();
 });
 
-it('runs no gated call of a text step whose two calls share one id, whatever was decided', function (array $decisions): void {
+// Prism gives each of the calls its own id, so each is decided by its own
+// approval: what was approved runs once, what was denied does not.
+function g392Expected(array $decisions): array
+{
+    return [array_values(array_filter(['Paris', 'Rome'], fn (string $city, int $i): bool => $decisions[$i], ARRAY_FILTER_USE_BOTH)), [
+        'Paris' => $decisions[0] ? 'Sunny in Paris' : 'User denied tool execution',
+        'Rome' => $decisions[1] ? 'Sunny in Rome' : 'User denied tool execution',
+    ]];
+}
+
+it('decides each gated call of a text step that calls one tool twice by its own approval', function (array $decisions): void {
     Http::fakeSequence()->push(g392GeminiTwoCalls())->whenEmpty(Http::response(g392GeminiText('Done.')));
     $ran = [];
 
@@ -172,18 +180,20 @@ it('runs no gated call of a text step whose two calls share one id, whatever was
 
     expect($ran)->toBe([])
         ->and($step->toolCalls)->toHaveCount(2)
-        ->and($step->toolCalls[0]->id)->toBe($step->toolCalls[1]->id)
+        ->and($step->toolCalls[0]->id)->not->toBe($step->toolCalls[1]->id)
         ->and($step->toolApprovalRequests)->toHaveCount(2);
 
     $resumed = Prism::text()->using('gemini', 'test-model')->withTools([g392Tool($ran)])->withMaxSteps(3)
         ->withMessages([...$response->messages, g392Decisions($step->toolApprovalRequests, $decisions)])
         ->asText();
 
-    expect($ran)->toBe([])
-        ->and(g392ResultsByCity($resumed->steps->first()->messages))->toBe(['Paris' => G392_REASON, 'Rome' => G392_REASON]);
+    [$approved, $results] = g392Expected($decisions);
+
+    expect($ran)->toBe($approved)
+        ->and(g392ResultsByCity($resumed->steps->first()->messages))->toBe($results);
 })->with('g392 mixed decisions');
 
-it('runs no gated call of a structured step whose two calls share one id, whatever was decided', function (array $decisions): void {
+it('decides each gated call of a structured step that calls one tool twice by its own approval', function (array $decisions): void {
     Http::fakeSequence()->push(g392GeminiTwoCalls())->whenEmpty(Http::response(g392GeminiText('{"answer":"done"}')));
     $ran = [];
 
@@ -199,7 +209,7 @@ it('runs no gated call of a structured step whose two calls share one id, whatev
         ->withMessages([...$step->messages, g392Decisions($step->toolApprovalRequests, $decisions)])
         ->asStructured();
 
-    expect($ran)->toBe([]);
+    expect($ran)->toBe(g392Expected($decisions)[0]);
 })->with('g392 mixed decisions');
 
 it('runs no gated call of a streamed resume whose two calls share one id, whatever was decided', function (array $decisions): void {
@@ -240,7 +250,7 @@ it('runs no gated call when two approval requests name one call id', function ()
         ])->asText();
 
     expect($ran)->toBe([])
-        ->and(g392ResultsByCity($resumed->steps->first()->messages))->toBe(['Paris' => G392_REASON]);
+        ->and(g392ResultsByCity($resumed->steps->first()->messages))->toBe(['Paris' => 'Not run: this call has more than one question, so it is not clear which answer belongs to it.']);
 });
 
 it('denies a repeated-id step once, and a later turn does not run it either', function (): void {
@@ -288,29 +298,24 @@ it('still decides each call by its own approval when the ids are distinct', func
     expect($ran)->toBe($expected);
 })->with('g392 mixed decisions');
 
-it('runs no gated call of an OpenAI Responses step whose two calls share one id and call_id', function (array $decisions): void {
+it('runs no call of an OpenAI Responses step whose two calls share one id and call_id', function (): void {
     Http::fakeSequence()->push(g392ResponsesTwoCalls('call_same', 'call_same'))->whenEmpty(Http::response(g392ResponsesText('Done.')));
     $ran = [];
-
-    $response = Prism::text()->using('openai', 'test-model')->withTools([g392Tool($ran)])->withMaxSteps(3)
-        ->withPrompt('Weather in Paris and Rome')->asText();
-
-    $step = $response->steps->last();
     $refused = null;
 
-    // The stored turn cannot say which of the two calls its items are, so it
-    // is not sent again either.
+    // The step's two calls share the key their results pair by, so the step
+    // is refused as a duplicate before any of it runs or is offered.
     try {
         Prism::text()->using('openai', 'test-model')->withTools([g392Tool($ran)])->withMaxSteps(3)
-            ->withMessages([...$response->messages, g392Decisions($step->toolApprovalRequests, $decisions)])
-            ->asText();
-    } catch (PrismStoredContentRefused $e) {
+            ->withPrompt('Weather in Paris and Rome')->asText();
+    } catch (PrismDuplicateToolCallId $e) {
         $refused = $e;
     }
 
     expect($ran)->toBe([])
-        ->and($refused?->code())->toBe('unreplayable_stored_content');
-})->with('g392 mixed decisions');
+        ->and($refused?->code())->toBe('duplicate_tool_call_id');
+    Http::assertSentCount(1);
+});
 
 /*
  * A result belongs to one call. A gated call that shares its id with an
@@ -451,6 +456,7 @@ it('denies a gated call once when an ungated call with the same empty id already
  */
 
 const G392_LATER_STEP_REASON = 'Tool call was not run because a later step replaced it';
+const G392_NO_RESULT_REASON = 'Tool call has no stored result, it may have run';
 
 /**
  * @return array{0: AssistantMessage, 1: AssistantMessage}
@@ -492,7 +498,7 @@ it('denies, once, a gated call of an earlier step that a later step replaced, wh
     $sent = $resumed->steps->first()->messages;
 
     expect($ran)->toBe([])
-        ->and(g392AllResultsByToken($sent))->toBe(['new' => ['No approval response provided'], 'old' => [G392_LATER_STEP_REASON]])
+        ->and(g392AllResultsByToken($sent))->toBe(['new' => ['No approval response provided'], 'old' => [G392_NO_RESULT_REASON]])
         ->and($sent[2])->toBeInstanceOf(ToolResultMessage::class)
         ->and($sent[2]->toolResults[0]->args)->toBe(['token' => 'old']);
 
@@ -502,10 +508,10 @@ it('denies, once, a gated call of an earlier step that a later step replaced, wh
         ->asText();
 
     expect($ran)->toBe([])
-        ->and(g392AllResultsByToken($again->steps->first()->messages))->toBe(['new' => ['No approval response provided'], 'old' => [G392_LATER_STEP_REASON]]);
+        ->and(g392AllResultsByToken($again->steps->first()->messages))->toBe(['new' => ['No approval response provided'], 'old' => [G392_NO_RESULT_REASON]]);
 });
 
-it('reports the denial of a replaced earlier call on a streamed resume', function (): void {
+it('reports an approved earlier call without a result on a streamed resume', function (): void {
     Http::fake(['*' => Http::response("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Done.\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2},\"modelVersion\":\"test-model\"}\n\n", 200, ['Content-Type' => 'text/event-stream'])]);
     $ran = [];
     [$older, $newer] = g392OlderAndNewerSteps();
@@ -519,7 +525,52 @@ it('reports the denial of a replaced earlier call on a streamed resume', functio
     expect($ran)->toBe(['new'])
         ->and(array_map(fn (ToolResultEvent $event): array => [$event->toolResult->args['token'], $event->success], $results))
         ->toBe([['old', false], ['new', true]])
-        ->and($results[0]->toolResult->result)->toBe(G392_LATER_STEP_REASON);
+        ->and($results[0]->toolResult->result)->toBe(G392_NO_RESULT_REASON);
+});
+
+dataset('g392 one id with a yes and a no', [
+    'the yes on the last request' => [['apr_no', 'apr_yes'], G392_NO_RESULT_REASON],
+    'the no on the last request' => [['apr_yes', 'apr_no'], G392_LATER_STEP_REASON],
+    'one approval id for both requests, with a yes' => [['apr_yes', 'apr_yes'], G392_NO_RESULT_REASON],
+    'one approval id for both requests, with a no' => [['apr_no', 'apr_no'], G392_LATER_STEP_REASON],
+]);
+
+it('runs no call of an earlier step with one id for two calls, over three sends', function (array $approvalIds, string $answer): void {
+    Http::fakeSequence()->whenEmpty(Http::response(g392GeminiText('Done.')));
+    $ran = [];
+    $history = [
+        new UserMessage('Do the things'),
+        new AssistantMessage('', [new ToolCall('a', 'gate_x', ['token' => 't0']), new ToolCall('a', 'gate_x', ['token' => 't1'])], [], array_map(fn (string $id): ToolApprovalRequest => new ToolApprovalRequest($id, 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT), $approvalIds)),
+        new ToolResultMessage([], [new ToolApprovalResponse('apr_yes', true), new ToolApprovalResponse('apr_no', false)]),
+        new AssistantMessage('', [new ToolCall('b', 'gate_x', ['token' => 'new'])], [], [new ToolApprovalRequest('apr_new', 'b', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new ToolResultMessage([], [new ToolApprovalResponse('apr_new', true)]),
+    ];
+    for ($i = 1; $i <= 3; $i++) {
+        $response = Prism::text()->using('gemini', 'test-model')->withTools(g392SharedIdTools($ran))->withMaxSteps(3)->withMessages($history)->asText();
+
+        expect($ran)->toBe(['new'])
+            ->and(g392AllResultsByToken($response->steps->first()->messages))->toBe(['new' => ['ran:new'], 't0' => [$answer], 't1' => [$answer]]);
+
+        $history = [...$response->messages->all(), new UserMessage("Go on {$i}")];
+    }
+})->with('g392 one id with a yes and a no');
+
+it('keeps the answer an earlier step with one id for two calls already has', function (): void {
+    Http::fakeSequence()->whenEmpty(Http::response(g392GeminiText('Done.')));
+    $ran = [];
+    $refused = fn (string $token): ToolResult => new ToolResult('a', 'gate_x', ['token' => $token], G392_REASON);
+
+    $response = Prism::text()->using('gemini', 'test-model')->withTools(g392SharedIdTools($ran))->withMaxSteps(3)->withMessages([
+        new UserMessage('Do the things'),
+        new AssistantMessage('', [new ToolCall('a', 'gate_x', ['token' => 't0']), new ToolCall('a', 'gate_x', ['token' => 't1'])], [], [new ToolApprovalRequest('apr_yes', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new ToolResultMessage([$refused('t0'), $refused('t1')], [new ToolApprovalResponse('apr_yes', true)]),
+        new AssistantMessage('', [new ToolCall('b', 'gate_x', ['token' => 'new'])]),
+        new ToolResultMessage([new ToolResult('b', 'gate_x', ['token' => 'new'], 'ran:new')]),
+        new UserMessage('Go on'),
+    ])->asText();
+
+    expect($ran)->toBe([])
+        ->and(g392AllResultsByToken($response->steps->first()->messages))->toBe(['new' => ['ran:new'], 't0' => [G392_REASON], 't1' => [G392_REASON]]);
 });
 
 it('runs no gated call of a step whose requests repeat an approval id (text)', function (): void {
@@ -558,8 +609,8 @@ it('runs no gated call of a step whose requests repeat an approval id (structure
  * segment): first the call with the same id, name and arguments, then one
  * with the same id and name, then one with the same id. A result recorded
  * after a later step therefore answers that later step's call with the same
- * id, never a call of an earlier step, and the earlier step's open gated
- * call is denied as replaced.
+ * id, never a call of an earlier step. The earlier step's open gated call does
+ * not run. Where that result fits it, the model reads that it may have run.
  */
 
 /**
@@ -588,7 +639,43 @@ function g392ResultAfterLaterStepSegments(string $laterId): array
         $later[] = $laterId.'|gate_x|{"token":"l0"}|No approval response provided';
     }
 
-    return [1 => ['a|gate_x|{"token":"t0"}|'.G392_LATER_STEP_REASON], 3 => $later];
+    return [1 => ['a|gate_x|{"token":"t0"}|'.G392_NO_RESULT_REASON], 3 => $later];
+}
+
+/**
+ * A result recorded after a later step whose call has another id is sent
+ * beside its own call, and only the later call is denied.
+ *
+ * @param  list<string>  $ran
+ * @return array{0: list<string>, 1: list<array{0: string, 1: string, 2: bool}>} the results on the wire, and those a stream reports
+ */
+function g392ResultAfterOtherCall(string $path, array &$ran): array
+{
+    $pending = Prism::text()->using('gemini', 'test-model')->withTools(g392SharedIdTools($ran))->withMaxSteps(3)
+        ->withMessages(g392ResultAfterLaterStep('b'));
+    $events = [];
+
+    if ($path === 'stream') {
+        $events = iterator_to_array($pending->asStream(), false);
+    } else {
+        $pending->asText();
+    }
+
+    Http::assertSentCount(1);
+    $wire = [];
+
+    foreach (Http::recorded()[0][0]->data()['contents'] as $content) {
+        foreach ($content['parts'] as $part) {
+            if (isset($part['functionResponse'])) {
+                $wire[] = json_decode((string) $part['functionResponse']['response']['content']);
+            }
+        }
+    }
+
+    return [$wire, array_values(array_map(
+        fn (ToolResultEvent $event): array => [$event->toolResult->args['token'], $event->toolResult->result, $event->success],
+        array_filter($events, fn (StreamEvent $event): bool => $event instanceof ToolResultEvent),
+    ))];
 }
 
 dataset('g392 later step ids', [
@@ -596,9 +683,16 @@ dataset('g392 later step ids', [
     'the later call reuses the id' => ['a'],
 ]);
 
-it('keeps a result with the step it is recorded after, and denies the replaced earlier call (text)', function (string $laterId): void {
+it('keeps a result with the step it is recorded after, and does not run the replaced earlier call (text)', function (string $laterId): void {
     Http::fakeSequence()->whenEmpty(Http::response(g392GeminiText('Done.')));
     $ran = [];
+
+    if ($laterId !== 'a') {
+        expect(g392ResultAfterOtherCall('text', $ran))->toBe([['recorded:t0', 'No approval response provided'], []])
+            ->and($ran)->toBe([]);
+
+        return;
+    }
 
     $resumed = Prism::text()->using('gemini', 'test-model')->withTools(g392SharedIdTools($ran))->withMaxSteps(3)
         ->withMessages(g392ResultAfterLaterStep($laterId))
@@ -616,16 +710,23 @@ it('keeps a result with the step it is recorded after, and denies the replaced e
         ->and(g392ResultsBySegment($again->steps->first()->messages))->toBe(g392ResultAfterLaterStepSegments($laterId));
 })->with('g392 later step ids');
 
-it('keeps a result with the step it is recorded after, and denies the replaced earlier call (stream)', function (string $laterId): void {
+it('keeps a result with the step it is recorded after, and does not run the replaced earlier call (stream)', function (string $laterId): void {
     Http::fake(['*' => Http::response("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Done.\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2},\"modelVersion\":\"test-model\"}\n\n", 200, ['Content-Type' => 'text/event-stream'])]);
     $ran = [];
+
+    if ($laterId !== 'a') {
+        expect(g392ResultAfterOtherCall('stream', $ran))->toBe([['recorded:t0', 'No approval response provided'], [['l0', 'No approval response provided', false]]])
+            ->and($ran)->toBe([]);
+
+        return;
+    }
 
     $events = iterator_to_array(Prism::text()->using('gemini', 'test-model')->withTools(g392SharedIdTools($ran))->withMaxSteps(3)
         ->withMessages(g392ResultAfterLaterStep($laterId))
         ->asStream(), false);
 
     $results = array_values(array_filter($events, fn (StreamEvent $event): bool => $event instanceof ToolResultEvent));
-    $expected = [['t0', G392_LATER_STEP_REASON, false]];
+    $expected = [['t0', G392_NO_RESULT_REASON, false]];
 
     if ($laterId !== 'a') {
         $expected[] = ['l0', 'No approval response provided', false];
@@ -683,7 +784,7 @@ it('does not run again a call whose recorded result differs from its arguments',
 
     expect($ran)->toBe([])
         ->and($segments)->toBe([
-            [$earlierHasResult ? 'transfer|transfer|{"to":"B"}|sent:B' : 'transfer|transfer|{"to":"B"}|'.G392_LATER_STEP_REASON],
+            [$earlierHasResult ? 'transfer|transfer|{"to":"B"}|sent:B' : 'transfer|transfer|{"to":"B"}|'.G392_NO_RESULT_REASON],
             ['transfer|transfer|{"to":"B"}|sent:B:x'],
         ]);
 })->with('g392 earlier same-id call');
@@ -761,10 +862,62 @@ it('keeps a result recorded without arguments with the step it follows', functio
 
     expect($ran)->toBe([])
         ->and(g392ResultsBySegment($resumed->steps->first()->messages))->toBe([
-            1 => ['a|gate_x|[]|'.G392_LATER_STEP_REASON],
+            1 => ['a|gate_x|[]|'.G392_NO_RESULT_REASON],
             3 => ['a|gate_x|[]|refused:r'],
         ]);
 })->with(['text', 'structured']);
+
+/** What the model reads as results in one of the requests. @return list<string> */
+function g392WireResults(int $at): array
+{
+    $parts = array_merge(...array_column(Http::recorded()[$at][0]->data()['contents'], 'parts'));
+
+    return array_map(fn (array $part): string => (string) json_decode((string) $part['functionResponse']['response']['content']), array_values(array_filter($parts, fn (array $part): bool => isset($part['functionResponse']))));
+}
+
+it('keeps a result with the step it is recorded after, in two structured requests', function (string $laterId): void {
+    Http::fakeSequence()->whenEmpty(Http::response(g392GeminiText('{"answer":"done"}')));
+    $ran = [];
+    $history = g392ResultAfterLaterStep($laterId);
+
+    foreach ([0, 1] as $at) {
+        $resumed = Prism::structured()->using('gemini', 'test-model')->withSchema(g392Schema())->withTools(g392SharedIdTools($ran))->withMaxSteps(3)->withMessages($history)->asStructured();
+
+        expect($ran)->toBe([])
+            ->and(g392WireResults($at))->toBe($laterId === 'a' ? [G392_NO_RESULT_REASON, 'recorded:t0'] : ['recorded:t0', 'No approval response provided']);
+
+        $history = [...$resumed->steps->first()->messages, new ToolResultMessage([], [new ToolApprovalResponse('apr_t0', true)])];
+    }
+
+    Http::assertSentCount(2);
+})->with('g392 later step ids');
+
+it('keeps a result recorded without arguments with the step it follows, in two streams', function (): void {
+    Http::fake(['*' => Http::response("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Done.\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2},\"modelVersion\":\"test-model\"}\n\n", 200, ['Content-Type' => 'text/event-stream'])]);
+    $ran = [];
+    $history = [
+        new UserMessage('Do the things'),
+        new AssistantMessage('', [new ToolCall('a', 'gate_x', [])]),
+        new AssistantMessage('', [new ToolCall('a', 'gate_x', ['raw' => 'r'])], [], [new ToolApprovalRequest('apr_r', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new ToolResultMessage([new ToolResult('a', 'gate_x', [], 'refused:r')], [new ToolApprovalResponse('apr_r', true)]),
+    ];
+    $results = [];
+
+    foreach ([0, 1] as $at) {
+        $events = iterator_to_array(Prism::text()->using('gemini', 'test-model')->withTools(g392SharedIdTools($ran))->withMaxSteps(3)->withMessages($history)->asStream(), false);
+        $results[$at] = array_values(array_filter($events, fn (StreamEvent $event): bool => $event instanceof ToolResultEvent));
+
+        expect($ran)->toBe([])
+            ->and(g392WireResults($at))->toBe([G392_NO_RESULT_REASON, 'refused:r']);
+
+        // What a caller stores: the reported result beside its step, and a yes again.
+        array_splice($history, 2, 0, $at === 0 ? [new ToolResultMessage(array_map(fn (ToolResultEvent $event): ToolResult => $event->toolResult, $results[0]))] : []);
+        $history[] = new ToolResultMessage([], [new ToolApprovalResponse('apr_r', true)]);
+    }
+
+    expect([count($results[0]), count($results[1])])->toBe([1, 0]);
+    Http::assertSentCount(2);
+});
 
 it('reads every result row of a step together: a later same-id result does not displace another call\'s', function (string $path): void {
     Http::fakeSequence()->whenEmpty(Http::response(g392GeminiText('{"answer":"done"}')));
@@ -862,6 +1015,8 @@ it('runs no call whose request reuses an approval id of another step', function 
         : Http::response(g392GeminiText('{"answer":"done"}')));
     $ran = [];
 
+    // A result stored behind a copy of its call goes back beside its own call.
+    // The copy then has no stored result: it is reported as such, and never runs.
     $out = g392ApprovalOnceRun($path, $id, $form, $position, $resend, $ran);
 
     $outcomes = [];
@@ -877,7 +1032,7 @@ it('runs no call whose request reuses an approval id of another step', function 
     }
 
     expect($ran)->toBe(['t0'])
-        ->and($outcomes)->toBe([G392_REASON]);
+        ->and($outcomes)->toBe([$position === 'before' ? 'Tool call has no stored result, it may have run' : G392_REASON]);
 
     if ($path === 'stream') {
         expect($out['events'])->toBe(1);
@@ -926,7 +1081,7 @@ it('runs no call of a copy recorded before the decision that reuses its approval
     }
 
     sort($results);
-    $expected = ['n1|'.G392_REASON, 't0|'.G392_LATER_STEP_REASON];
+    $expected = ['n1|'.G392_REASON, 't0|'.G392_NO_RESULT_REASON];
 
     if ($withOld) {
         $expected[] = 't0|'.G392_REASON;

@@ -162,7 +162,7 @@ class Structured
                 id: $prediction->id,
                 model: $request->model(),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [],
             structured: $structured,

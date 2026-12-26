@@ -12,6 +12,7 @@ use Prism\Prism\Concerns\HasPrompts;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Concerns\HasTelemetryMetadata;
 use Prism\Prism\Enums\TelemetryOperation;
+use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Media\Media;
@@ -33,7 +34,7 @@ class PendingRequest
         $context = Telemetry::start(TelemetryOperation::Image, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
         try {
-            $response = $this->provider->images($request);
+            $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->images($request));
 
             Telemetry::completed($context, $response);
 

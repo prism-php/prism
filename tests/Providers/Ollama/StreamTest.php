@@ -116,8 +116,11 @@ it('can generate text using tools with streaming', function (): void {
     expect($events)->not->toBeEmpty();
     expect($text)->not->toBeEmpty();
 
-    expect($toolCallEvents)->toHaveCount(2);
-    expect($toolResultEvents)->toHaveCount(2);
+    // The first response sends its two calls in two chunks; both are
+    // reported and run, then the second response calls weather again.
+    expect(array_map(fn (ToolCallEvent $event): string => $event->toolCall->name, $toolCallEvents))->toBe(['weather', 'search', 'weather']);
+    expect(array_map(fn (ToolResultEvent $event): string => $event->toolResult->toolCallId, $toolResultEvents))
+        ->toBe(array_map(fn (ToolCallEvent $event): string => $event->toolCall->id, $toolCallEvents));
 
     // For the basic tools test, validate completion state
     expect($finishReasonFound)->toBeTrue();

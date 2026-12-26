@@ -3,9 +3,11 @@
 namespace Prism\Prism\ValueObjects\Media;
 
 use finfo;
+use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Handler\CurlHandler;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -354,6 +356,30 @@ class Media implements Arrayable
         return $this->base64 = base64_encode($content);
     }
 
+    /**
+     * A copy with the same kind, address, file id, options and mime type, and a
+     * placeholder for its bytes: what a map needs to say whether it takes this
+     * media, and nothing it would encode or send. This object is not changed.
+     *
+     * @internal
+     */
+    public function withoutBytes(): static
+    {
+        $copy = clone $this;
+        // Read while the bytes are there: an unknown type is found in them.
+        $copy->mimeType();
+
+        if (($copy->rawContent ?? '') !== '') {
+            $copy->rawContent = '.';
+        }
+
+        if (($copy->base64 ?? '') !== '') {
+            $copy->base64 = base64_encode('.');
+        }
+
+        return $copy;
+    }
+
     public function mimeType(): ?string
     {
         if ($this->mimeType === null && $content = $this->rawContent()) {
@@ -423,18 +449,30 @@ class Media implements Arrayable
             return $this;
         }
 
-        /** @var Response */
-        $response = Http::get($this->url);
-        $content = $response->body();
+        try {
+            /** @var Response */
+            $response = Http::get($this->url);
+            $content = $response->body();
+        } catch (ConnectionException|GuzzleException|InvalidArgumentException $failure) {
+            // The new error has no previous one and names no part of the URL.
+            // Only the number cURL gives is kept.
+            $text = preg_match('/^cURL error (\d{1,3}):/', $failure->getMessage(), $matches) === 1
+                ? sprintf('The media URL could not be fetched (cURL error %d).', (int) $matches[1])
+                : 'The media URL could not be fetched.';
+
+            throw $failure instanceof ConnectionException ? new ConnectionException($text) : new PrismException($text);
+        }
+
+        $this->refuseErrorStatus($response);
 
         if (! $content) {
-            throw new InvalidArgumentException($this->safeUrl().' returns no content.');
+            throw new InvalidArgumentException('The media URL returned no content.');
         }
 
         $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($content);
 
         if (! $mimeType) {
-            throw new InvalidArgumentException('Could not determine mime type for '.$this->safeUrl().'.');
+            throw new InvalidArgumentException('The mime type of the media could not be determined.');
         }
 
         $this->rawContent = $content;
@@ -516,7 +554,9 @@ class Media implements Arrayable
                 // share a code.
                 throw $hop === 0 ? $refused : new PrismUrlRefused(
                     'redirect_refused',
-                    $this->safeUrl().' redirected to somewhere a guarded fetch will not follow: '.$refused->getMessage(),
+                    parse_url($url, PHP_URL_HOST) === null || parse_url($url, PHP_URL_HOST) === false
+                        ? 'The media URL redirected to an invalid URL.'
+                        : 'The media URL redirected to a refused destination.',
                 );
             }
 
@@ -543,8 +583,12 @@ class Media implements Arrayable
                 : rtrim((string) preg_replace('#(?<!/)/[^/]*$#', '', $url), '/').'/'.ltrim($location, '/');
 
             if ($hop === $maxRedirects) {
-                throw new PrismUrlRefused('too_many_redirects', $this->safeUrl().' redirected more than '.$maxRedirects.' times.');
+                throw new PrismUrlRefused('too_many_redirects', 'The media URL redirected more than '.$maxRedirects.' times.');
             }
+        }
+
+        if ($response instanceof Response) {
+            $this->refuseErrorStatus($response);
         }
 
         try {
@@ -562,13 +606,13 @@ class Media implements Arrayable
         }
 
         if ($content === '' || $content === '0') {
-            throw new InvalidArgumentException($this->safeUrl().' returns no content.');
+            throw new InvalidArgumentException('The media URL returned no content.');
         }
 
         $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($content);
 
         if (! $mimeType) {
-            throw new InvalidArgumentException('Could not determine mime type for '.$this->safeUrl().'.');
+            throw new InvalidArgumentException('The mime type of the media could not be determined.');
         }
 
         $this->rawContent = $content;
@@ -658,9 +702,8 @@ class Media implements Arrayable
      *   through `$spent`.
      *
      * A failure that the deadline or the cap explains is reported as that. Any
-     * other transport failure is reported as a PrismException naming the URL
-     * through safeUrl(), without the transport failure, whose message can
-     * contain the full URL.
+     * other transport failure is reported as a PrismException without the
+     * transport failure.
      *
      * @throws PrismUrlRefused
      * @throws PrismStreamDeadlineExceededException
@@ -728,7 +771,7 @@ class Media implements Arrayable
                 $response = $client->withOptions($options)->get($url);
             } catch (Throwable $failure) {
                 if ($declared !== null) {
-                    throw new PrismUrlRefused('media_too_large', $this->safeUrl().' declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
+                    throw new PrismUrlRefused('media_too_large', 'The media response declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
                 }
 
                 // The redirect's body was refused on purpose; the redirect is
@@ -744,7 +787,7 @@ class Media implements Arrayable
                     throw $failure;
                 }
 
-                throw new PrismException($this->safeUrl().' could not be fetched: the transfer failed.');
+                throw new PrismException('The media URL could not be fetched.');
             }
 
             $refusal = BoundedSink::refusal($id);
@@ -918,7 +961,7 @@ class Media implements Arrayable
     final protected function refuseBy(?string $refusal, int $maxBytes, ?StreamDeadline $deadline): void
     {
         if ($refusal === BoundedSink::REFUSED_SIZE) {
-            throw new PrismUrlRefused('media_too_large', $this->safeUrl().' sent more than the '.$maxBytes.'-byte cap.');
+            throw new PrismUrlRefused('media_too_large', 'The media response sent more than the '.$maxBytes.'-byte cap.');
         }
 
         if ($refusal === BoundedSink::REFUSED_DEADLINE && $deadline instanceof StreamDeadline) {
@@ -940,7 +983,7 @@ class Media implements Arrayable
         $declared = $response->header('Content-Length');
 
         if (preg_match('/^\d+$/', $declared) === 1 && (int) $declared > $maxBytes) {
-            throw new PrismUrlRefused('media_too_large', $this->safeUrl().' declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
+            throw new PrismUrlRefused('media_too_large', 'The media response declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
         }
 
         $stream = $response->toPsrResponse()->getBody();
@@ -958,7 +1001,7 @@ class Media implements Arrayable
             if (strlen($content) > $maxBytes) {
                 $stream->close();
 
-                throw new PrismUrlRefused('media_too_large', $this->safeUrl().' sent more than the '.$maxBytes.'-byte cap.');
+                throw new PrismUrlRefused('media_too_large', 'The media response sent more than the '.$maxBytes.'-byte cap.');
             }
         }
 
@@ -1015,5 +1058,17 @@ class Media implements Arrayable
         rewind($stream);
 
         return $stream;
+    }
+
+    /**
+     * The body of an error is a page about it, not the media.
+     *
+     * @throws PrismException
+     */
+    final protected function refuseErrorStatus(Response $response): void
+    {
+        if ($response->failed()) {
+            throw new PrismException(sprintf('Could not fetch the media payload: the server responded %d.', $response->status()));
+        }
     }
 }

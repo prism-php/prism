@@ -9,6 +9,7 @@ use Prism\Prism\Concerns\ConfiguresClient;
 use Prism\Prism\Concerns\ConfiguresModels;
 use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Support\ConnectionErrors;
 
 class PendingRequest
 {
@@ -80,7 +81,7 @@ class PendingRequest
         $request = $this->toRequest();
 
         try {
-            return $this->provider->fim($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->fim($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
         }

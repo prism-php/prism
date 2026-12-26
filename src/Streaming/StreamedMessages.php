@@ -74,9 +74,9 @@ class StreamedMessages
             $event instanceof StepFinishEvent => $this->finishStep($event),
             $event instanceof TextStartEvent => $this->startText(),
             $event instanceof TextDeltaEvent => $this->text .= $event->delta,
-            $event instanceof ToolCallEvent => $this->toolCalls[] = $event->toolCall,
+            $event instanceof ToolCallEvent => $this->recordCall($event->toolCall),
             $event instanceof ToolApprovalRequestEvent => $this->recordApproval($event),
-            $event instanceof ToolResultEvent => $this->toolResults[] = $event->toolResult,
+            $event instanceof ToolResultEvent => $this->recordResult($event->toolResult),
             $event instanceof ProviderToolEvent => $this->recordProviderTool(),
             $event instanceof StreamEndEvent => $this->flush(),
             default => null,
@@ -87,7 +87,7 @@ class StreamedMessages
      * A step that reports a finish reason other than ToolCalls (a refusal, a
      * truncated or failed turn) streamed tool calls that were never executed.
      * They stay out of the assistant message, which would otherwise replay
-     * them without results.
+     * them without results. The same holds for the calls a step says it dropped.
      */
     protected function finishStep(StepFinishEvent $event): void
     {
@@ -101,7 +101,51 @@ class StreamedMessages
             ));
         }
 
+        if ($event->droppedToolCallIds !== []) {
+            $this->toolCalls = array_values(array_filter(
+                $this->toolCalls,
+                fn (ToolCall $call): bool => ! in_array($call->id, $event->droppedToolCallIds, true)
+            ));
+        }
+
         $this->flush($event->additionalContent);
+    }
+
+    /**
+     * Streams without step events start a new assistant message for the first
+     * call after the results of earlier ones.
+     */
+    protected function recordCall(ToolCall $call): void
+    {
+        if (! $this->insideStep && $this->toolResults !== []) {
+            $this->flush();
+        }
+
+        $this->toolCalls[] = $call;
+    }
+
+    /**
+     * A result of a call made before this step, as a resumed stream reports
+     * it, comes ahead of the step.
+     */
+    protected function recordResult(ToolResult $result): void
+    {
+        foreach ($this->toolCalls as $call) {
+            if ($call->id === $result->toolCallId) {
+                $this->toolResults[] = $result;
+
+                return;
+            }
+        }
+
+        $last = array_key_last($this->messages);
+        $before = $last === null ? null : $this->messages[$last];
+
+        if ($before instanceof ToolResultMessage) {
+            $this->messages[$last] = new ToolResultMessage([...$before->toolResults, $result]);
+        } else {
+            $this->messages[] = new ToolResultMessage([$result]);
+        }
     }
 
     protected function recordApproval(ToolApprovalRequestEvent $event): void

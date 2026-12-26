@@ -18,6 +18,7 @@ use Prism\Prism\Providers\Anthropic\Concerns\HandlesHttpRequests;
 use Prism\Prism\Providers\Anthropic\Concerns\ProcessesRateLimits;
 use Prism\Prism\Providers\Anthropic\Concerns\ResolvesThinking;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
+use Prism\Prism\Providers\Anthropic\Maps\MessageMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response;
@@ -48,8 +49,11 @@ class Text
         $this->resolveToolApprovals($this->request);
 
         $this->sendRequest();
+        $this->readResponse();
 
         $this->prepareTempResponse();
+
+        MessageMap::refuseUnsendable(new AssistantMessage($this->tempResponse->text, $this->tempResponse->toolCalls, $this->tempResponse->additionalContent));
 
         return match ($this->tempResponse->finishReason) {
             FinishReason::ToolCalls => $this->tempResponse->toolCalls === []
@@ -103,7 +107,7 @@ class Text
     {
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($this->request->tools(), $this->tempResponse->toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($this->request->tools(), $this->tempResponse->toolCalls, $hasPendingToolCalls, $approvalRequests, $this->request);
 
         $this->addStep($toolResults, $approvalRequests);
 
@@ -149,7 +153,7 @@ class Text
             providerToolCalls: $this->extractProviderToolCalls($data),
             usage: $this->tempResponse->usage,
             meta: $this->tempResponse->meta,
-            messages: $this->request->messages(),
+            messages: $this->request->storedMessages(),
             systemPrompts: $this->request->systemPrompts(),
             additionalContent: $this->tempResponse->additionalContent,
             raw: $data,
@@ -159,7 +163,7 @@ class Text
 
     protected function prepareTempResponse(): void
     {
-        $data = $this->httpResponse->json();
+        $data = $this->received;
 
         $this->tempResponse = new Response(
             steps: new Collection,

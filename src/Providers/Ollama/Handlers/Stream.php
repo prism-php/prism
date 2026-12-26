@@ -10,6 +10,7 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
+use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
@@ -33,6 +34,7 @@ use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -153,7 +155,7 @@ class Stream
 
             // Accumulate tool calls if present (don't emit events yet)
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $this->state->toolCalls());
+                $toolCalls = $this->extractToolCalls($data, $this->state->toolCalls(), $request->messages());
                 foreach ($toolCalls as $index => $toolCall) {
                     $this->state->addToolCall($index, $toolCall);
                 }
@@ -348,22 +350,32 @@ class Stream
     /**
      * @param  array<string, mixed>  $data
      * @param  array<int, array<string, mixed>>  $toolCalls
+     * @param  array<int, Message>  $history  the request's messages, whose ids a call's id must not repeat
      * @return array<int, array<string, mixed>>
      */
-    protected function extractToolCalls(array $data, array $toolCalls): array
+    protected function extractToolCalls(array $data, array $toolCalls, array $history = []): array
     {
-        foreach (data_get($data, 'message.tool_calls') ?? [] as $index => $toolCall) {
-            if ($name = data_get($toolCall, 'function.name')) {
-                $toolCalls[$index]['name'] = $name;
-                $toolCalls[$index]['arguments'] = '';
-                $toolCalls[$index]['id'] = data_get($toolCall, 'id');
+        // Each entry is a whole call. A call keeps the place its index gives
+        // it; a call without one follows the calls already received, so calls
+        // spread over several chunks are all kept.
+        foreach (data_get($data, 'message.tool_calls') ?? [] as $toolCall) {
+            $index = data_get($toolCall, 'function.index');
+            $key = is_int($index) && $index >= 0
+                ? $index
+                : ($toolCalls === [] ? 0 : max(array_keys($toolCalls)) + 1);
+
+            if (isset($toolCalls[$key])) {
+                throw PrismStreamDecodeException::unplacedToolCallPiece('Ollama');
             }
 
-            if ($arguments = data_get($toolCall, 'function.arguments')) {
+            $arguments = data_get($toolCall, 'function.arguments');
+            $taken = array_values(array_filter(array_column(array_diff_key($toolCalls, [$key => true]), 'id'), is_string(...)));
 
-                $argumentValue = is_array($arguments) ? json_encode($arguments) : $arguments;
-                $toolCalls[$index]['arguments'] .= $argumentValue;
-            }
+            $toolCalls[$key] = [
+                'name' => ToolCallIds::receivedName(data_get($toolCall, 'function.name')),
+                'arguments' => $arguments ? (is_array($arguments) ? (string) json_encode($arguments) : (string) $arguments) : '',
+                'id' => ToolCallIds::received([data_get($toolCall, 'id')], 'ol', [...ToolCallIds::held($history), ...$taken])[0],
+            ];
         }
 
         return $toolCalls;
@@ -392,7 +404,7 @@ class Stream
         // Execute tools and emit results
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream

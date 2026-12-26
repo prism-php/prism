@@ -16,6 +16,8 @@ use Prism\Prism\Providers\XAI\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\XAI\Maps\MessageMap;
 use Prism\Prism\Providers\XAI\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\XAI\Maps\ToolMap;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -55,7 +57,7 @@ class Text
 
         $finishReason = $this->mapFinishReason($data);
 
-        return match ($finishReason) {
+        return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
             default => $this->handleStop($data, $request),
         };
@@ -66,7 +68,7 @@ class Text
      */
     protected function handleToolCalls(array $data, Request $request): TextResponse
     {
-        $toolCalls = $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', []));
+        $toolCalls = ToolCallIds::receivedOnChat($this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages(), perResponse: $request->callIdsPerResponse());
 
         if ($toolCalls === []) {
             throw new PrismException('XAI: finish reason is tool_calls but no tool calls found in response');
@@ -74,9 +76,9 @@ class Text
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
-        $this->addStep($data, $request, $toolResults);
+        $this->addStep($data, $request, $toolResults, toolCalls: $toolCalls);
 
         $request->addMessage(new AssistantMessage(
             data_get($data, 'choices.0.message.content') ?? '',
@@ -144,8 +146,8 @@ class Text
     protected function mapToolCalls(array $toolCalls): array
     {
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
-            name: data_get($toolCall, 'function.name'),
+            id: ToolCallIds::receivedId(data_get($toolCall, 'id')),
+            name: ToolCallIds::receivedName(data_get($toolCall, 'function.name')),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);
     }
@@ -153,13 +155,14 @@ class Text
     /**
      * @param  array<string, mixed>  $data
      * @param  array<int, ToolResult>  $toolResults
+     * @param  array<int, ToolCall>|null  $toolCalls  the calls as received, ids given once
      */
-    protected function addStep(array $data, Request $request, array $toolResults = []): void
+    protected function addStep(array $data, Request $request, array $toolResults = [], ?array $toolCalls = null): void
     {
         $this->responseBuilder->addStep(new Step(
             text: data_get($data, 'choices.0.message.content') ?? '',
-            finishReason: $this->mapFinishReason($data),
-            toolCalls: $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', [])),
+            finishReason: $toolCalls === null ? $this->mapFinishReason($data) : FinishReason::ToolCalls,
+            toolCalls: $toolCalls ?? ToolCallIds::receivedOnChat($this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages(), perResponse: $request->callIdsPerResponse()),
             toolResults: $toolResults,
             providerToolCalls: [],
             usage: $this->mapUsage((array) data_get($data, 'usage', [])),
@@ -167,7 +170,7 @@ class Text
                 id: data_get($data, 'id'),
                 model: data_get($data, 'model'),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [],
             raw: $data,

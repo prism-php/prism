@@ -11,6 +11,7 @@ use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Concerns\HasTelemetryMetadata;
 use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
@@ -188,7 +189,7 @@ class PendingRequest
         $context = Telemetry::start(TelemetryOperation::Embeddings, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
         try {
-            $response = $this->provider->embeddings($request);
+            $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->embeddings($request));
 
             Telemetry::completed($context, $response);
 

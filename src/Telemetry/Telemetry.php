@@ -23,7 +23,10 @@ use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\StoredEntries;
+use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\AdvertisedTool;
@@ -86,11 +89,16 @@ class Telemetry
 
         self::stack()->push($context);
 
-        self::dispatch(new GenerationStarted(
-            $context,
-            self::capturesContent() ? $request : null,
-            self::advertisedTools($request),
-        ));
+        $given = self::capturesContent() ? $request : null;
+        $started = new GenerationStarted($context, $given, self::advertisedTools($request));
+
+        // The conversation is checked when it is sent. A listener reads what
+        // was given, also of one that waits for a result or is refused.
+        if ($given instanceof TextRequest || $given instanceof StructuredRequest) {
+            $given->whileReadAsStored(fn () => self::dispatch($started));
+        } else {
+            self::dispatch($started);
+        }
 
         return $context;
     }
@@ -215,7 +223,11 @@ class Telemetry
             ? self::contentArray(is_object($request) && method_exists($request, 'systemPrompts') ? $request->systemPrompts() : [], $maxItems, $itemsTruncated)
             : [];
         $messages = $capturesContent
-            ? self::contentArray(is_object($request) && method_exists($request, 'messages') ? $request->messages() : [], $maxItems, $itemsTruncated)
+            ? self::contentArray(match (true) {
+                is_object($request) && method_exists($request, 'messagesBeforeResume') => StoredEntries::asStored($request->messagesBeforeResume()),
+                is_object($request) && method_exists($request, 'messages') => $request->messages(),
+                default => [],
+            }, $maxItems, $itemsTruncated)
             : [];
 
         try {

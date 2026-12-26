@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Structured;
 
 use Illuminate\Http\Client\RequestException;
+use Prism\Prism\Concerns\AdmitsSteps;
 use Prism\Prism\Concerns\ConfiguresClient;
 use Prism\Prism\Concerns\ConfiguresGeneration;
 use Prism\Prism\Concerns\ConfiguresModels;
@@ -23,11 +24,15 @@ use Prism\Prism\Contracts\Schema;
 use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\CacheHints;
+use Prism\Prism\Support\ConnectionErrors;
+use Prism\Prism\Support\ReplayPreflight;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 
 class PendingRequest
 {
+    use AdmitsSteps;
     use ConfiguresClient;
     use ConfiguresGeneration;
     use ConfiguresModels;
@@ -58,7 +63,7 @@ class PendingRequest
         $context = Telemetry::start(TelemetryOperation::Structured, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
         try {
-            $response = $this->provider->structured($request);
+            $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->structured($request));
 
             Telemetry::completed($context, $response, $response->finishReason, $response->usage);
 
@@ -70,6 +75,15 @@ class PendingRequest
         } finally {
             Telemetry::end($context);
         }
+    }
+
+    /**
+     * The key this request's provider pairs a tool result with its call by:
+     * ToolCallIds::BY_NAME, ToolCallIds::BY_ID or ToolCallIds::BY_CALL_ID.
+     */
+    public function toolResultPairing(): string
+    {
+        return $this->toRequest()->toolResultPairing();
     }
 
     public function toRequest(): Request
@@ -90,7 +104,7 @@ class PendingRequest
 
         CacheHints::warnIfMisordered($messages);
 
-        return new Request(
+        $request = new Request(
             systemPrompts: $this->systemPrompts,
             model: $this->model,
             providerKey: $this->providerKey(),
@@ -111,5 +125,15 @@ class PendingRequest
             providerTools: $this->providerTools,
             reasoningEnabled: $this->reasoningEnabled,
         );
+
+        $request->admitsStepsWith($this->stepAdmission);
+
+        // The request is checked by the key its format pairs a tool result by.
+        if (isset($this->provider)) {
+            $this->provider->markRequestFormat($request);
+            $request->isSentBy($this->providerKey(), ReplayPreflight::handlerOf($this->provider, $request));
+        }
+
+        return $request;
     }
 }

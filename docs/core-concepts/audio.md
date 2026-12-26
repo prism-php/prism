@@ -109,7 +109,7 @@ echo $response->text;
 ::: warning URLs are not fetched automatically
 Media built with `fromUrl()` has no bytes until you fetch them. Two calls do it:
 
-- `fetchUrlContent()` downloads the file from your server with no checks. Use it only on a URL you control.
+- `fetchUrlContent()` downloads the file from your server with no checks. Use it only on a URL you control. A failed connection throws Laravel's `ConnectionException`, and an error status throws a `PrismException`.
 - `fetchPublicUrlContent()` is for a URL you did not choose, from user input or model output. It refuses non-http schemes, private, loopback and reserved addresses (including a host name that resolves to one, and any redirect that leads to one), and bodies over 32 MiB, throwing `PrismUrlRefused` with a `code()` such as `private_address_refused`.
 
 For a file a user uploads, use `fromBase64()` or `fromLocalPath()` on the stored file instead.

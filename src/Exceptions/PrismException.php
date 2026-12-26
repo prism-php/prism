@@ -76,12 +76,17 @@ class PrismException extends Exception implements JsonSerializable
         );
     }
 
-    public static function malformedToolCallArguments(string $toolName, Throwable $previous): self
+    public static function malformedToolCallArguments(string $toolName, Throwable $previous): PrismMalformedToolCallArguments
     {
-        return new self(
+        return new PrismMalformedToolCallArguments(
             sprintf('Tool call arguments for tool %s are not valid JSON', $toolName),
             previous: $previous
         );
+    }
+
+    public static function serverToolInputIsText(string $toolName): PrismMalformedToolCallArguments
+    {
+        return new PrismMalformedToolCallArguments(sprintf('The input of server tool call %s is text, not a JSON object. Decode a stored input before it is sent.', $toolName));
     }
 
     public static function toolCallArgumentsNotAnObject(string $toolName): self

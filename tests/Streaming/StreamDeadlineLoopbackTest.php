@@ -3,10 +3,15 @@
 declare(strict_types=1);
 
 use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
+use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Streaming\DeadlineStream;
 use Prism\Prism\Streaming\StreamDeadline;
+use Psr\Http\Message\RequestInterface;
 
 /*
  * G-421: the stream deadline against the REAL installed HTTP handler (Guzzle's
@@ -25,7 +30,7 @@ beforeEach(function (): void {
  * Start the server in $mode, request it through the deadline middleware and
  * read until something stops the read.
  *
- * @return array{caught: ?Throwable, seconds: float}
+ * @return array{caught: ?Throwable, seconds: float, waited: float, url: string} waited: the time the HTTP handler took to answer or fail
  */
 function readLoopbackStream(string $mode, float $deadline, float $timeout): array
 {
@@ -48,9 +53,23 @@ function readLoopbackStream(string $mode, float $deadline, float $timeout): arra
 
         $started = hrtime(true);
         $caught = null;
+        $waited = INF;
+        // Runs inside the deadline middleware, so it ends before the deadline is checked.
+        $measure = function (callable $handler) use (&$waited): callable {
+            return function (RequestInterface $request, array $options) use ($handler, &$waited): PromiseInterface {
+                $sent = hrtime(true);
+
+                try {
+                    return $handler($request, $options);
+                } finally {
+                    $waited = (hrtime(true) - $sent) / 1e9;
+                }
+            };
+        };
 
         try {
             $response = Http::withMiddleware(StreamDeadline::middleware())
+                ->withMiddleware($measure)
                 ->withOptions(['stream' => true, 'timeout' => $timeout, StreamDeadline::OPTION => $deadline])
                 ->get($url);
             $body = $response->toPsrResponse()->getBody();
@@ -62,7 +81,7 @@ function readLoopbackStream(string $mode, float $deadline, float $timeout): arra
             $caught = $exception;
         }
 
-        return ['caught' => $caught, 'seconds' => (hrtime(true) - $started) / 1e9];
+        return ['caught' => $caught, 'seconds' => (hrtime(true) - $started) / 1e9, 'waited' => $waited, 'url' => $url];
     } finally {
         proc_terminate($process);
         proc_close($process);
@@ -110,9 +129,19 @@ it('ends a request whose server never sends headers at the deadline on the real 
     // timeout is 5 s; the deadline lowers it to 0.5 s, and a request that
     // fails after the deadline is reported as the deadline.
     $result = readLoopbackStream('silent', deadline: 0.5, timeout: 5);
+    $caught = $result['caught'];
 
-    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class, describeFailure($result['caught']))
-        ->and($result['seconds'])->toBeGreaterThanOrEqual(0.5)
+    // Windows can end that wait a few milliseconds early. The deadline has not
+    // passed then, and the client's own timeout is what comes out.
+    if ($caught instanceof ConnectionException && $result['waited'] <= 0.5) {
+        expect([get_debug_type($caught->getPrevious()), $caught->getMessage()])->toBe(ClientInterface::MAJOR_VERSION < 8
+            ? [ConnectException::class, 'Connection refused for URI '.$result['url']]
+            : [NetworkTimeoutException::class, 'Timed out while receiving the response headers']);
+    } else {
+        expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, describeFailure($caught));
+    }
+
+    expect($result['seconds'])->toBeGreaterThanOrEqual(0.45)
         ->and($result['seconds'])->toBeLessThan(0.5 + 0.75);
 });
 

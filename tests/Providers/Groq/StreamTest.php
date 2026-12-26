@@ -611,17 +611,38 @@ it('keeps tool delta identity while accumulating fragments', function (array $de
         [['index' => 3, 'function' => ['arguments' => '"Detroit"}']]],
         [['index' => 7, 'function' => ['arguments' => '"Paris"}']]],
     ]],
-    'legacy chunk positions without indices' => [[
-        [
-            ['id' => 'call_detroit', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
-            ['id' => 'call_paris', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
-        ],
-        [
-            ['function' => ['arguments' => '"Detroit"}']],
-            ['function' => ['arguments' => '"Paris"}']],
-        ],
-    ]],
 ]);
+
+it('fails the stream when a tool call piece names neither an index nor an id', function (): void {
+    Http::fake([
+        '*' => Http::response(groqGatingSse(
+            groqGatingDeltaChunk(['tool_calls' => [
+                ['id' => 'call_detroit', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
+                ['id' => 'call_paris', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
+            ]]),
+            groqGatingDeltaChunk(['tool_calls' => [
+                ['function' => ['arguments' => '"Detroit"}']],
+                ['function' => ['arguments' => '"Paris"}']],
+            ]]),
+            groqGatingFinishChunk('tool_calls'),
+        ), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    $error = null;
+
+    try {
+        groqGatingStream($calls);
+    } catch (PrismException $caught) {
+        $error = $caught;
+    }
+
+    expect($error)->toBeInstanceOf(PrismStreamDecodeException::class)
+        ->and($error?->code())->toBe('stream_decode_error')
+        ->and($calls)->toBe(0);
+
+    Http::assertSentCount(1);
+});
 
 describe('tool execution gating', function (): void {
     it('never runs buffered tool calls when the step does not finish with tool calls', function (array $chunks, FinishReason $finishReason): void {
@@ -864,6 +885,7 @@ describe('usage', function (): void {
         $toolFinish['x_groq'] = ['usage' => ['prompt_tokens' => 300, 'completion_tokens' => 40, 'total_tokens' => 340]];
 
         $secondToolFinish = groqGatingToolChunk('tool_calls');
+        $secondToolFinish['choices'][0]['delta']['tool_calls'][0]['id'] = 'call_gating_2';
         $secondToolFinish['usage'] = ['prompt_tokens' => 360, 'completion_tokens' => 30, 'total_tokens' => 390, 'prompt_tokens_details' => ['cached_tokens' => 256]];
 
         Http::fake([

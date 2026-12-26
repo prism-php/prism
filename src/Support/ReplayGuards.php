@@ -4,10 +4,18 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Support;
 
+use Closure;
 use JsonException;
 use JsonSerializable;
+use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismStoredContentRefused;
+use Prism\Prism\ValueObjects\Media\Document;
+use Prism\Prism\ValueObjects\Media\Media;
+use Prism\Prism\ValueObjects\Messages\SystemMessage;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
+use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 use stdClass;
 
 /**
@@ -108,5 +116,96 @@ class ReplayGuards
         } catch (JsonException) {
             throw new PrismStoredContentRefused;
         }
+    }
+
+    /**
+     * A reply is refused as it arrives, before a call of it runs, when the
+     * function that would send it back refuses it. A reply whose calls have no
+     * name or id, or share one, is left to the check of the step, which
+     * refuses it too and says so.
+     *
+     * @param  array<array-key, ToolCall>  $toolCalls
+     * @param  Closure(ToolCall): string  $key  the id a result of the call is paired by
+     * @param  Closure(): mixed  $send
+     *
+     * @throws PrismStoredContentRefused
+     */
+    public static function refuseUnsendable(array $toolCalls, Closure $key, Closure $send): void
+    {
+        $keys = array_map($key, $toolCalls);
+
+        if (count($keys) !== count(array_unique($keys))
+            || array_filter([...array_values($keys), ...array_values(array_map(fn (ToolCall $toolCall): string => $toolCall->name, $toolCalls))], ToolCallIds::isEmpty(...)) !== []) {
+            return;
+        }
+
+        try {
+            $send();
+        } catch (PrismStoredContentRefused) {
+            throw PrismStoredContentRefused::inReply();
+        }
+    }
+
+    /**
+     * The conversation as a provider pairs it, with nothing a request builder
+     * could fetch or spend: every message keeps its place and kind, a system
+     * or user message is reduced to one word, a user message's media to its
+     * kind and address without its bytes, and a tool result keeps its ids
+     * and arguments but neither its output nor its artifacts. A builder run
+     * over it refuses what it would refuse for the real conversation, for
+     * ids, pairing, message kinds, kinds of media and stored content.
+     *
+     * With `$asWritten`, the texts, results and message classes stay as they
+     * are sent, so that what a builder makes of them shows whether it can be
+     * sent and written. Only the bytes of media are still left out.
+     *
+     * @param  array<int, Message>  $messages
+     * @return array<int, Message>
+     */
+    public static function skeleton(array $messages, bool $asWritten = false): array
+    {
+        return array_map(fn (Message $message): Message => match (true) {
+            $asWritten && ($message instanceof SystemMessage || $message instanceof ToolResultMessage) => $message,
+            $asWritten && $message instanceof UserMessage => self::withoutBytes($message),
+            $message instanceof SystemMessage => new SystemMessage('.'),
+            $message instanceof UserMessage => new UserMessage('.', array_values(array_map(
+                fn (Media $media): Media => $media->withoutBytes(),
+                array_filter($message->additionalContent, fn (mixed $part): bool => $part instanceof Media),
+            ))),
+            $message instanceof ToolResultMessage => new ToolResultMessage(
+                array_map(fn (ToolResult $result): ToolResult => new ToolResult(
+                    $result->toolCallId,
+                    $result->toolName,
+                    $result->args,
+                    '',
+                    $result->toolCallResultId,
+                ), $message->toolResults),
+                $message->toolApprovalResponses,
+            ),
+            default => $message,
+        }, $messages);
+    }
+
+    /**
+     * A user message as it is sent, without the bytes of its media. Those go
+     * out as base64, which can always be written. The text of a document goes
+     * out as text, and a base64 string that is none as it is: both stay.
+     */
+    protected static function withoutBytes(UserMessage $message): UserMessage
+    {
+        $copy = clone $message;
+
+        foreach ($copy->additionalContent as $key => $part) {
+            if (! $part instanceof Media) {
+                continue;
+            }
+
+            $short = $part->withoutBytes();
+            $isText = $part instanceof Document && str_starts_with((string) $short->mimeType(), 'text/');
+
+            $copy->additionalContent[$key] = $isText || ! mb_check_encoding((string) $part->base64, 'UTF-8') ? clone $part : $short;
+        }
+
+        return $copy;
     }
 }

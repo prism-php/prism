@@ -10,12 +10,11 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Str;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
-use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Providers\Azure\Azure;
 use Prism\Prism\Providers\Azure\Concerns\MapsFinishReason;
@@ -36,6 +35,9 @@ use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -47,6 +49,7 @@ use Throwable;
 class Stream
 {
     use CallsTools, MapsFinishReason, ValidatesResponses;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     /** Consecutive empty reads after which a silent v1 stream is stopped. */
@@ -128,7 +131,7 @@ class Stream
                 'method' => 'POST',
                 'header' => implode("\r\n", [
                     'Content-Type: application/json',
-                    'api-key: '.$this->provider->apiKey,
+                    'api-key: '.ProviderKey::clean($this->provider->apiKey),
                     'Accept: text/event-stream',
                 ]),
                 'content' => json_encode($this->buildRequestPayload($request, true), JSON_UNESCAPED_SLASHES),
@@ -144,11 +147,12 @@ class Stream
         $stream = yield from $this->readStreamValue(function () use ($url, $context, $deadline) {
             try {
                 return fopen($url, 'r', false, $context);
-            } catch (Throwable $failure) {
+            } catch (Throwable) {
                 // An open that fails after the deadline failed because of it.
                 $deadline?->enforce();
 
-                throw $failure;
+                // The error names the provider and no part of the URL.
+                throw new PrismException('The Azure v1 stream could not be opened.');
             }
         });
 
@@ -174,6 +178,9 @@ class Stream
 
         $text = '';
         $toolCalls = [];
+        $stepFinishReason = null;
+        $failed = false;
+        $lateUsage = null;
         $dataChunkCount = 0;
 
         if ($this->state->shouldEmitStreamStart()) {
@@ -229,12 +236,19 @@ class Stream
             if ($payload === '') {
                 continue;
             }
-            if (Str::contains($payload, '[DONE]')) {
+            if ($payload === '[DONE]') {
                 continue;
             }
 
-            $data = json_decode($payload, true);
-            if (! is_array($data)) {
+            try {
+                $data = $this->firstChoice(json_decode($payload, true, flags: JSON_THROW_ON_ERROR), 'Azure');
+            } catch (Throwable $e) {
+                fclose($stream);
+
+                throw (new PrismStreamDecodeException('Azure', $e))->withStreamFailureUsage($this->streamFailureUsage());
+            }
+
+            if ($data === null) {
                 continue;
             }
 
@@ -242,10 +256,24 @@ class Stream
 
             $dataChunkCount++;
 
-            if ($this->hasError($data)) {
-                yield from $this->handleErrors($data, $request);
+            // An error ends the reply: of what comes after it, only usage counts.
+            if ($failed) {
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
+            }
+
+            if (($error = $this->streamErrorEvent($data['error'] ?? null)) instanceof ErrorEvent) {
+                yield $error;
+
+                $failed = true;
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
+
+                continue;
+            }
+
+            if (is_string($reason = data_get($data, 'choices.0.finish_reason')) && $reason !== '') {
+                $stepFinishReason = $this->mapFinishReason($data);
             }
 
             if ($this->hasToolCalls($data)) {
@@ -308,7 +336,29 @@ class Stream
 
         fclose($stream);
 
-        if ($toolCalls !== []) {
+        // Only a reply the server finished is acted on.
+        if (! $failed && ! $stepFinishReason instanceof FinishReason && $dataChunkCount > 0) {
+            yield $this->incompleteStreamEvent('Azure');
+
+            $failed = true;
+        }
+
+        if ($failed) {
+            // The end of a finished reply closes its text.
+            if (! $stepFinishReason instanceof FinishReason) {
+                yield from $this->completeFailedBlocks($this->state);
+            }
+
+            if ($lateUsage instanceof Usage) {
+                $this->state->addUsage($lateUsage);
+            }
+
+            $this->state->withFinishReason(FinishReason::Error);
+        } elseif ($stepFinishReason instanceof FinishReason) {
+            $this->state->withFinishReason($stepFinishReason);
+        }
+
+        if ($toolCalls !== [] && ! $failed && in_array($stepFinishReason, [FinishReason::Stop, FinishReason::ToolCalls], true)) {
             yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
 
             return;
@@ -345,6 +395,9 @@ class Stream
 
         $text = '';
         $toolCalls = [];
+        $stepFinishReason = null;
+        $failed = false;
+        $lateUsage = null;
         $dataChunkCount = 0;
 
         $body = $response->getBody();
@@ -377,10 +430,24 @@ class Stream
 
             $dataChunkCount++;
 
-            if ($this->hasError($data)) {
-                yield from $this->handleErrors($data, $request);
+            // An error ends the reply: of what comes after it, only usage counts.
+            if ($failed) {
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
+            }
+
+            if (($error = $this->streamErrorEvent($data['error'] ?? null)) instanceof ErrorEvent) {
+                yield $error;
+
+                $failed = true;
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
+
+                continue;
+            }
+
+            if (is_string($reason = data_get($data, 'choices.0.finish_reason')) && $reason !== '') {
+                $stepFinishReason = $this->mapFinishReason($data);
             }
 
             if ($this->hasToolCalls($data)) {
@@ -460,7 +527,29 @@ class Stream
             }
         }
 
-        if ($toolCalls !== []) {
+        // Only a reply the server finished is acted on.
+        if (! $failed && ! $stepFinishReason instanceof FinishReason && $dataChunkCount > 0) {
+            yield $this->incompleteStreamEvent('Azure');
+
+            $failed = true;
+        }
+
+        if ($failed) {
+            // The end of a finished reply closes its text.
+            if (! $stepFinishReason instanceof FinishReason) {
+                yield from $this->completeFailedBlocks($this->state);
+            }
+
+            if ($lateUsage instanceof Usage) {
+                $this->state->addUsage($lateUsage);
+            }
+
+            $this->state->withFinishReason(FinishReason::Error);
+        } elseif ($stepFinishReason instanceof FinishReason) {
+            $this->state->withFinishReason($stepFinishReason);
+        }
+
+        if ($toolCalls !== [] && ! $failed && in_array($stepFinishReason, [FinishReason::Stop, FinishReason::ToolCalls], true)) {
             yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
 
             return;
@@ -504,12 +593,12 @@ class Stream
 
         $line = ltrim(substr($line, strlen('data:')));
 
-        if (Str::contains($line, '[DONE]')) {
+        if ($line === '[DONE]') {
             return null;
         }
 
         try {
-            return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            return $this->firstChoice(json_decode($line, true, flags: JSON_THROW_ON_ERROR), 'Azure');
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('Azure', $e))->withStreamFailureUsage($this->streamFailureUsage());
         }
@@ -533,7 +622,7 @@ class Stream
         $deltaToolCalls = data_get($data, 'choices.0.delta.tool_calls', []);
 
         foreach ($deltaToolCalls as $deltaToolCall) {
-            $index = data_get($deltaToolCall, 'index', 0);
+            $index = ToolCallPieces::place($toolCalls, $deltaToolCall, 'Azure');
 
             if (! isset($toolCalls[$index])) {
                 $toolCalls[$index] = [
@@ -582,44 +671,12 @@ class Stream
     }
 
     /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function hasError(array $data): bool
-    {
-        return data_get($data, 'error') !== null;
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @return Generator<StreamEvent>
-     */
-    protected function handleErrors(array $data, Request $request): Generator
-    {
-        $error = data_get($data, 'error', []);
-        $type = data_get($error, 'type', data_get($error, 'code', 'unknown_error'));
-        $message = data_get($error, 'message', 'No error message provided');
-
-        if ($type === 'rate_limit_exceeded' || $type === '429') {
-            throw (new PrismRateLimitedException([]))->withStreamFailureUsage($this->streamFailureUsage());
-        }
-
-        yield new ErrorEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            errorType: $type,
-            message: $message,
-            recoverable: false,
-            failureUsage: $this->streamFailureUsage(),
-        );
-    }
-
-    /**
      * @param  array<int, array<string, mixed>>  $toolCalls
      * @return Generator<StreamEvent>
      */
     protected function handleToolCalls(Request $request, string $text, array $toolCalls, int $depth): Generator
     {
-        $mappedToolCalls = $this->mapToolCalls($toolCalls);
+        $mappedToolCalls = ToolCallIds::receivedOnChat($this->mapToolCalls($toolCalls), $request->messages());
 
         foreach ($mappedToolCalls as $toolCall) {
             yield new ToolCallEvent(
@@ -635,7 +692,7 @@ class Stream
         // the consumer resolves them and resumes, as every other provider does.
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         if ($hasPendingToolCalls) {
             $this->state->markStepFinished();
@@ -667,8 +724,8 @@ class Stream
     protected function mapToolCalls(array $toolCalls): array
     {
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: ToolCallId::resolve(data_get($toolCall, 'id'), 'azure'),
-            name: data_get($toolCall, 'name'),
+            id: ToolCallIds::receivedId(data_get($toolCall, 'id')),
+            name: ToolCallIds::receivedName(data_get($toolCall, 'name')),
             arguments: data_get($toolCall, 'arguments'),
         ), $toolCalls);
     }
@@ -826,6 +883,21 @@ class Stream
         }
 
         $finishReason = $this->mapFinishReason($payload);
+
+        // A tool call is read from a stream only. One in this reply is reported.
+        if ($finishReason === FinishReason::ToolCalls || ! in_array(data_get($payload, 'choices.0.message.tool_calls'), [null, '', []], true)) {
+            $finishReason = FinishReason::Error;
+
+            yield new ErrorEvent(
+                id: EventID::generate(),
+                timestamp: time(),
+                errorType: 'unread_tool_call',
+                message: 'Azure asked for a tool call in a reply without streaming. That call was not run.',
+                recoverable: false,
+                failureUsage: $this->streamFailureUsage(),
+            );
+        }
+
         $this->state->withFinishReason($finishReason);
 
         $usage = $this->extractUsage($payload);

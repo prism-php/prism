@@ -11,10 +11,13 @@ use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
+use Prism\Prism\Exceptions\PrismUnsupportedOverride;
 use Prism\Prism\Providers\Anthropic\Concerns\ExtractsAdditionalContent;
 use Prism\Prism\Providers\Anthropic\Maps\CitationsMapper;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
+use Prism\Prism\Providers\Anthropic\Maps\MessageMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
 use Prism\Prism\Providers\Anthropic\ValueObjects\AnthropicStreamState;
@@ -35,7 +38,10 @@ use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
+use Prism\Prism\Streaming\StatedArguments;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
+use Prism\Prism\Support\MessageFields;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Citation;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
@@ -51,7 +57,32 @@ class Stream
     use CallsTools, ExtractsAdditionalContent;
     use TracksStreamFailureUsage;
 
+    protected const READ_EVENTS = ['message_start', 'content_block_start', 'content_block_delta', 'content_block_stop', 'message_delta', 'message_stop', 'error'];
+
     protected AnthropicStreamState $state;
+
+    /**
+     * The message's completed tool_use blocks, by block index, reported only
+     * once the message is complete.
+     *
+     * @var array<int, ToolCallEvent>
+     */
+    protected array $heldToolCallEvents = [];
+
+    /**
+     * The tool_use blocks that one `message_start` holds, counted by id.
+     * Calls without a usable id are counted together.
+     *
+     * @var array<string, int>
+     */
+    protected array $callsInStart = [];
+
+    /**
+     * The tool_use blocks that came in events of their own, counted the same way.
+     *
+     * @var array<string, int>
+     */
+    protected array $callsThatCame = [];
 
     public function __construct(protected PendingRequest $client)
     {
@@ -79,6 +110,7 @@ class Stream
     protected function processStream(Response $response, Request $request, int $depth = 0): Generator
     {
         $this->streamFailureTracker = new StreamFailureUsageTracker('anthropic', $depth);
+        $this->callsInStart = $this->callsThatCame = [];
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
             $event = yield from $this->readStreamValue(fn (): ?array => $this->parseNextSSEEvent($response->getBody()));
@@ -118,6 +150,15 @@ class Stream
 
         $additionalContent = $this->stepAdditionalContent();
         $toolCalls = $this->executableToolCalls();
+
+        // A reply that broke off has reported its error and stores what it had.
+        if (! $incomplete instanceof ErrorEvent) {
+            try {
+                MessageMap::refuseUnsendable(new AssistantMessage($this->state->currentText(), $this->state->finishReason() === FinishReason::ToolCalls ? $toolCalls : [], $additionalContent));
+            } catch (PrismException $e) {
+                throw $e->withStreamFailureUsage($this->streamFailureUsage());
+            }
+        }
 
         if ($this->state->finishReason() === FinishReason::ToolCalls && $toolCalls !== []) {
             yield from $this->handleToolCalls($request, $depth, $toolCalls, $additionalContent);
@@ -216,9 +257,9 @@ class Stream
     }
 
     /**
-     * Complete `tool_use` blocks produced by the serving model. Tool calls
-     * declined before a fallback, or left open by an interrupted stream, are
-     * never executed.
+     * The calls of the complete `tool_use` blocks produced by the serving
+     * model, the same ones its events reported. Tool calls declined before a
+     * fallback, or left open by an interrupted stream, are never executed.
      *
      * @return ToolCall[]
      */
@@ -237,15 +278,18 @@ class Stream
             if ($lastFallback !== null && $position < $lastFallback) {
                 continue;
             }
+
             if (! $this->state->isContentBlockComplete($index)) {
                 continue;
             }
 
-            $toolCalls[] = new ToolCall(
-                id: $block['id'] ?? EventID::generate(),
-                name: $block['name'] ?? 'unknown',
-                arguments: $this->normalizeToolInput($this->state->toolCalls()[$index]['input'] ?? ''),
-            );
+            $toolCall = $this->state->completedToolCall($index);
+
+            if ($toolCall instanceof ToolCall) {
+                $toolCalls[] = $toolCall;
+            } elseif ($this->state->finishReason() === FinishReason::ToolCalls) {
+                throw PrismUnsupportedOverride::unrecordedToolCall()->withStreamFailureUsage($this->streamFailureUsage());
+            }
         }
 
         return $toolCalls;
@@ -269,6 +313,8 @@ class Stream
      */
     protected function processEvent(array $event): StreamEvent|Generator|null
     {
+        $this->refuseUnreadable($event);
+
         return match ($event['type'] ?? null) {
             'message_start' => $this->handleMessageStart($event),
             'content_block_start' => $this->handleContentBlockStart($event),
@@ -283,6 +329,46 @@ class Stream
     }
 
     /**
+     * What an event brings has to stand where it is read. Elsewhere it would
+     * be left out, and a tool call would lack what the provider sent.
+     *
+     * @param  array<string, mixed>  $event
+     *
+     * @throws PrismStreamDecodeException
+     */
+    protected function refuseUnreadable(array $event): void
+    {
+        if (MessageFields::hidesField($event, ['type']) || MessageFields::misspells($event['type'] ?? null, self::READ_EVENTS)) {
+            throw $this->unreadablePiece();
+        }
+
+        [$holds, $fields] = match ($event['type'] ?? null) {
+            'content_block_start' => ['content_block', ['type', 'id', 'name', 'input']],
+            'content_block_delta' => ['delta', ['type', 'partial_json']],
+            'message_delta' => ['delta', ['stop_reason']],
+            default => [null, []],
+        };
+
+        if ($holds === null) {
+            return;
+        }
+
+        $piece = $event[$holds] ?? [];
+
+        // A block that says nothing could be a call, or take the input of one.
+        $emptyBlock = $holds === 'content_block' && is_array($piece) && array_is_list($piece);
+
+        if ($emptyBlock || MessageFields::hidesField($event, [$holds, 'index']) || ! is_array($piece) || MessageFields::misspells($piece['type'] ?? null, [...ContentBlocks::READ_TYPES, 'text_delta', 'thinking_delta', 'signature_delta', 'input_json_delta', 'citations_delta']) || MessageFields::hasForeignKey($piece) || MessageFields::hidesField($piece, $fields)) {
+            throw $this->unreadablePiece();
+        }
+    }
+
+    protected function unreadablePiece(): PrismException
+    {
+        return PrismStreamDecodeException::unreadablePiece('Anthropic')->withStreamFailureUsage($this->streamFailureUsage());
+    }
+
+    /**
      * @param  array<string, mixed>  $event
      * @return Generator<StreamEvent>
      */
@@ -290,6 +376,19 @@ class Stream
     {
         $message = $event['message'] ?? [];
         $this->state->withMessageId($message['id'] ?? EventID::generate());
+        $this->heldToolCallEvents = [];
+        $calls = [];
+
+        foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $block) {
+            if (is_array($block) && ($block['type'] ?? null) === 'tool_use') {
+                $key = $this->callKey($block);
+                $calls[$key] = ($calls[$key] ?? 0) + 1;
+            }
+        }
+
+        foreach ($calls as $key => $count) {
+            $this->callsInStart[$key] = max($count, $this->callsInStart[$key] ?? 0);
+        }
 
         $usageData = $message['usage'] ?? [];
 
@@ -337,6 +436,22 @@ class Stream
     protected function handleContentBlockStart(array $event): ?StreamEvent
     {
         $contentBlock = $event['content_block'] ?? [];
+
+        // A block has an index of its own, and a tool call's block is closed
+        // before the next one starts.
+        if ($this->state->blockType($event['index'] ?? 0) !== null || $this->state->currentBlockType() === 'tool_use') {
+            throw $this->unplacedToolCallPiece();
+        }
+
+        if (($contentBlock['type'] ?? null) === 'tool_use') {
+            $key = $this->callKey($contentBlock);
+            $this->callsThatCame[$key] = ($this->callsThatCame[$key] ?? 0) + 1;
+        }
+
+        if (($contentBlock['type'] ?? null) === 'tool_use' && ToolCallIds::isEmpty($contentBlock['id'] ?? null)) {
+            $contentBlock['id'] = EventID::generate();
+        }
+
         $this->state->withBlockContext(
             $event['index'] ?? 0,
             $contentBlock['type'] ?? ''
@@ -365,8 +480,15 @@ class Stream
     {
         $delta = $event['delta'] ?? [];
         $deltaType = $delta['type'] ?? null;
+        $index = $event['index'] ?? $this->state->currentBlockIndex() ?? 0;
 
-        $this->recordContentBlockDelta($event['index'] ?? $this->state->currentBlockIndex() ?? 0, $delta);
+        $this->refuseMisplacedDelta($index, $deltaType, ! in_array($delta['partial_json'] ?? null, [null, ''], true));
+
+        if ($deltaType === 'input_json_delta' && $this->state->currentBlockType() === 'tool_use' && ! is_string($delta['partial_json'] ?? null)) {
+            throw $this->unreadablePiece();
+        }
+
+        $this->recordContentBlockDelta($index, $delta);
 
         return match ([$this->state->currentBlockType(), $deltaType]) {
             ['text', 'text_delta'] => $this->handleTextDelta($delta),
@@ -377,6 +499,43 @@ class Stream
             ['server_tool_use', 'input_json_delta'] => $this->handleProviderToolInputDelta($delta),
             default => null,
         };
+    }
+
+    /**
+     * Tool input belongs to the open block, at its index, and a tool call's
+     * block takes nothing else. A piece that holds input and is of no kind
+     * Prism knows is input too.
+     *
+     * @throws PrismStreamDecodeException
+     */
+    protected function refuseMisplacedDelta(int $index, mixed $deltaType, bool $holdsInput = false): void
+    {
+        $open = $this->state->currentBlockIndex() === $index;
+        $known = in_array($deltaType, ['text_delta', 'thinking_delta', 'signature_delta', 'citations_delta'], true);
+        $input = $deltaType === 'input_json_delta' || ($holdsInput && ! $known);
+        $toolCall = 'tool_use' === ($open ? $this->state->currentBlockType() : $this->state->blockType($index));
+
+        $misplaced = match (true) {
+            $input => ! $open || $this->takesNoInput($this->state->currentBlockType()) || ($toolCall && $deltaType !== 'input_json_delta'),
+            $known => $toolCall || (! $open && $this->state->currentBlockType() === 'tool_use'),
+            // A piece of a kind Prism does not know, or of none.
+            default => $toolCall,
+        };
+
+        if ($misplaced) {
+            throw $this->unplacedToolCallPiece();
+        }
+    }
+
+    /** Whether a block of this type never gets tool input. A type Prism does not know can. */
+    protected function takesNoInput(?string $type): bool
+    {
+        return in_array($type, ['text', 'thinking', 'redacted_thinking', 'connector_text', 'fallback', 'compaction', 'container_upload', 'mcp_tool_listing', 'image', 'document', 'search_result'], true) || str_ends_with((string) $type, 'tool_result');
+    }
+
+    protected function unplacedToolCallPiece(): PrismException
+    {
+        return PrismStreamDecodeException::unplacedToolCallPiece('Anthropic')->withStreamFailureUsage($this->streamFailureUsage());
     }
 
     /**
@@ -401,7 +560,13 @@ class Stream
      */
     protected function handleContentBlockStop(array $event): ?StreamEvent
     {
-        $this->state->completeContentBlock($event['index'] ?? $this->state->currentBlockIndex() ?? 0);
+        $index = $event['index'] ?? $this->state->currentBlockIndex() ?? 0;
+
+        if ($this->state->currentBlockType() === 'tool_use' && $this->state->currentBlockIndex() !== $index) {
+            throw $this->unplacedToolCallPiece();
+        }
+
+        $this->state->completeContentBlock($index);
 
         $result = match ($this->state->currentBlockType()) {
             'text' => $this->handleTextComplete(),
@@ -410,7 +575,7 @@ class Stream
                 timestamp: time(),
                 reasoningId: $this->state->reasoningId()
             ),
-            'tool_use' => $this->handleToolUseComplete(),
+            'tool_use' => $this->holdToolCall($event['index'] ?? $this->state->currentBlockIndex() ?? 0),
             'server_tool_use' => $this->handleProviderToolUseComplete(),
             default => null,
         };
@@ -481,7 +646,11 @@ class Stream
     /**
      * @param  array<string, mixed>  $event
      */
-    protected function handleMessageStop(array $event): ?StreamEndEvent
+    /**
+     * @param  array<string, mixed>  $event
+     * @return Generator<ToolCallEvent>
+     */
+    protected function handleMessageStop(array $event): Generator
     {
         $this->state->markMessageStopped();
 
@@ -489,7 +658,85 @@ class Stream
             $this->state->withFinishReason(FinishReason::Stop);
         }
 
+        // A call left open is a lost one, unless the reply reported an error,
+        // reached the token limit or was declined: those drop it.
+        if ($this->state->currentBlockType() === 'tool_use' && ! in_array($this->state->finishReason(), [FinishReason::Error, FinishReason::Length, FinishReason::Refusal], true)) {
+            throw $this->unplacedToolCallPiece();
+        }
+
+        if ($this->state->finishReason() !== FinishReason::Error) {
+            $this->refuseCallsLeftInStart();
+        }
+
+        yield from $this->releaseToolCalls();
+    }
+
+    /**
+     * Some servers copy the reply into `message_start` and send its blocks as
+     * well. A call that stands only there would be left out.
+     *
+     * @throws PrismStreamDecodeException
+     */
+    protected function refuseCallsLeftInStart(): void
+    {
+        foreach ($this->callsInStart as $key => $count) {
+            if (($this->callsThatCame[$key] ?? 0) < $count) {
+                throw PrismStreamDecodeException::unfinishedToolCall('Anthropic')->withStreamFailureUsage($this->streamFailureUsage());
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $block
+     */
+    protected function callKey(array $block): string
+    {
+        $id = $block['id'] ?? null;
+
+        return is_string($id) && ! ToolCallIds::isEmpty($id) ? "id {$id}" : '';
+    }
+
+    /**
+     * A completed tool_use block is reported once its message is complete, so
+     * that a call a later fallback block declines is never announced.
+     */
+    protected function holdToolCall(int $index): null
+    {
+        $event = $this->handleToolUseComplete();
+
+        if ($event instanceof ToolCallEvent) {
+            $this->heldToolCallEvents[$index] = $event;
+        }
+
         return null;
+    }
+
+    /**
+     * The calls of the complete message: its tool_use blocks after the last
+     * fallback block, the ones the serving model made, in block order. A
+     * message that ends in an error or is cut short reports none.
+     *
+     * @return Generator<ToolCallEvent>
+     */
+    protected function releaseToolCalls(): Generator
+    {
+        $held = $this->heldToolCallEvents;
+        $this->heldToolCallEvents = [];
+
+        if ($this->state->finishReason() === FinishReason::Error) {
+            return;
+        }
+
+        $blocks = $this->state->contentBlocks();
+        $lastFallback = ContentBlocks::lastFallbackIndex($blocks);
+        $position = array_flip(array_keys($blocks));
+        ksort($held);
+
+        foreach ($held as $index => $event) {
+            if ($this->state->isContentBlockComplete($index) && ($lastFallback === null || ($position[$index] ?? -1) > $lastFallback)) {
+                yield $event;
+            }
+        }
     }
 
     /**
@@ -649,8 +896,10 @@ class Stream
     {
         if ($this->state->currentBlockIndex() !== null) {
             $this->state->addToolCall($this->state->currentBlockIndex(), [
-                'id' => $contentBlock['id'] ?? EventID::generate(),
-                'name' => $contentBlock['name'] ?? 'unknown',
+                'id' => $contentBlock['id'],
+                'name' => ToolCallIds::receivedName($contentBlock['name'] ?? null),
+                // Empty input on the start is a placeholder for the pieces.
+                'given' => in_array($contentBlock['input'] ?? null, [null, '', []], true) ? null : $contentBlock['input'],
                 'input' => '',
             ]);
         }
@@ -690,7 +939,12 @@ class Stream
         }
 
         $toolCall = $this->state->toolCalls()[$this->state->currentBlockIndex()];
-        $input = $this->normalizeToolInput($toolCall['input']);
+
+        if ($toolCall['given'] !== null && $toolCall['input'] !== '' && ! StatedArguments::same($toolCall['given'], $toolCall['input'])) {
+            throw $this->unplacedToolCallPiece();
+        }
+
+        $input = $this->normalizeToolInput($toolCall['input'] !== '' ? $toolCall['input'] : ($toolCall['given'] ?? ''));
 
         $toolCallObj = new ToolCall(
             id: $toolCall['id'],
@@ -698,6 +952,7 @@ class Stream
             arguments: $input,
             reasoningId: $this->state->reasoningId() !== '' ? $this->state->reasoningId() : null
         );
+        $this->state->completeToolCall($this->state->currentBlockIndex(), $toolCallObj);
 
         return new ToolCallEvent(
             id: EventID::generate(),
@@ -716,7 +971,7 @@ class Stream
     {
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $toolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $toolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         $this->state->markStepFinished();
         yield new StepFinishEvent(
@@ -918,7 +1173,7 @@ class Stream
     {
         $jsonData = trim(substr($line, strlen('data:')));
 
-        if ($jsonData === '' || $jsonData === '0' || str_contains($jsonData, 'DONE')) {
+        if (in_array($jsonData, ['', '0', '[DONE]', 'DONE'], true)) {
             return null;
         }
 
@@ -940,6 +1195,15 @@ class Stream
 
         try {
             $data = json_decode($jsonData, true, flags: JSON_THROW_ON_ERROR);
+
+            // An event that says nothing is none, or the one its name says.
+            if (in_array($data, [null, '', []], true)) {
+                return $eventType ? ['type' => $eventType] : null;
+            }
+
+            if (! is_array($data) || array_is_list($data)) {
+                throw PrismStreamDecodeException::unreadablePiece('Anthropic');
+            }
 
             if ($eventType) {
                 $data['type'] = $eventType;
