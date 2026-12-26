@@ -9,6 +9,7 @@ use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolApprovalRequest;
 use Prism\Prism\ValueObjects\ToolApprovalResponse;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 /**
  * A conversation can hold more questions than calls. A call runs on an approval
@@ -24,6 +25,9 @@ class UnclearQuestion
 
     /** The same, where the other question names no call of the step. */
     public const NAMES_NO_CALL = 'Not run: a question or an answer stored for this step cannot be read, so it is not clear whether this call may run.';
+
+    /** What is stored for a call that was denied without a reason. */
+    private const DENIED = 'User denied tool execution';
 
     /**
      * What the model reads for a call that has a question of its own and
@@ -81,11 +85,18 @@ class UnclearQuestion
      *
      * A question in a message without calls belongs to the nearest step before
      * it that holds the id, or, where no step does, to the first one after it.
-     * One that belongs to the newest step counts whatever the answer is. One
-     * that belongs to an earlier step counts where that step holds this same
-     * call without a result and a denial of it is stored after the newest step.
-     * A denial stored before that step was given before the call was asked
-     * about again, and a call that has its result is finished.
+     * One that belongs to the newest step counts whatever the answer is. A no to
+     * an earlier question, stored after the later step, stops the same call in
+     * that step (same call id, tool and arguments). It is passed over in
+     * two cases:
+     * 1. The question was answered after its own step and before the later
+     *    step, and a result stored behind its own step, or stored later where
+     *    it can only be of that call, so that Prism sends it beside it, fits
+     *    that call and no other call of that step. Prism's own texts that tell
+     *    no outcome are no such result.
+     * 2. The stored result of the earlier call is this same no, already carried
+     *    out: its reason, or the standard denial text, and not one of Prism's
+     *    own texts that tell no outcome.
      * The step's own question, shown again in a later message, is no other one
      * as long as its id names one call in the whole conversation.
      * A later one about another call that uses the approval id of a call's own
@@ -109,14 +120,14 @@ class UnclearQuestion
         $messages = array_values($messages);
         $newest = 0;
         $step = null;
-        $answers = $answersAfter = $held = $finished = $uses = [];
+        $answers = $answersAfter = $answeredAt = $callsOf = $resultsOf = $uses = [];
 
         foreach ($messages as $at => $message) {
             if ($message instanceof AssistantMessage && $message->toolCalls !== []) {
                 [$newest, $step, $answersAfter] = [$at, $message, []];
+                $callsOf[$at] = StoredEntries::of($message->toolCalls, ToolCall::class);
 
                 foreach ($message->toolCalls as $call) {
-                    $held[$at][$call->id][] = $call;
                     $uses[$call->id] = ($uses[$call->id] ?? 0) + 1;
                 }
             }
@@ -124,10 +135,11 @@ class UnclearQuestion
             foreach ($message instanceof ToolResultMessage ? $message->toolApprovalResponses : [] as $response) {
                 $answers[$response->approvalId][] = $response;
                 $answersAfter[$response->approvalId][] = $response;
+                $answeredAt[$response->approvalId][] = $at;
             }
 
-            foreach ($message instanceof ToolResultMessage ? $message->toolResults : [] as $result) {
-                $finished[$newest][$result->toolCallId] = true;
+            foreach ($message instanceof ToolResultMessage ? StoredEntries::of($message->toolResults, ToolResult::class) : [] as $result) {
+                $resultsOf[$newest][] = $result;
             }
         }
 
@@ -202,13 +214,14 @@ class UnclearQuestion
                     : $named === [] && ! isset($askedBefore[$question->approvalId]));
                 $named = $holdsAll ? $calls : $named;
                 $after = $answersAfter[$question->approvalId] ?? [];
+                $wasAnswered = array_filter($answeredAt[$question->approvalId] ?? [], fn (int $one): bool => $one > $at && $one < $newest) !== [];
 
                 foreach ($named as $call) {
                     $place = $home[$call->id] ?? $newest;
 
                     if ($place === $newest) {
                         $found[$call->id][] = [$question, $answers[$question->approvalId] ?? [], ! $holdsAll];
-                    } elseif (self::holdsDenial($after) && ! isset($finished[$place][$call->id]) && self::holdsSame($held[$place][$call->id] ?? [], $call)) {
+                    } elseif (self::stops($after, $wasAnswered, $callsOf[$place] ?? [], $resultsOf[$place] ?? [], $call)) {
                         $found[$call->id][] = [$question, $after, true];
                     }
                 }
@@ -218,11 +231,28 @@ class UnclearQuestion
         return $found;
     }
 
-    /** @param  list<ToolApprovalResponse>  $answers */
-    protected static function holdsDenial(array $answers): bool
+    /**
+     * Whether one of these answers to an earlier question is a no that stops
+     * the call. Each no is read on its own: where nobody answered before the
+     * newest step, only the result that this very no gave finishes the earlier
+     * call.
+     *
+     * @param  list<ToolApprovalResponse>  $after  the answers stored after the newest step
+     * @param  bool  $wasAnswered  whether the question was answered before that step
+     * @param  array<array-key, ToolCall>  $calls  all calls of the earlier step
+     * @param  list<ToolResult>  $results  those behind it, with the late ones that Prism sends beside their calls
+     */
+    protected static function stops(array $after, bool $wasAnswered, array $calls, array $results, ToolCall $call): bool
     {
-        foreach ($answers as $answer) {
-            if (! $answer->approved) {
+        foreach ($after as $no) {
+            if ($no->approved) {
+                continue;
+            }
+
+            $counting = array_filter($results, fn (ToolResult $result): bool => ! in_array($result->result, LateResults::TEXTS, true)
+                && ($wasAnswered || $result->result === ($no->reasonForModel() ?? self::DENIED)));
+
+            if (self::holdsOpen($calls, $counting, $call)) {
                 return true;
             }
         }
@@ -230,11 +260,34 @@ class UnclearQuestion
         return false;
     }
 
-    /** @param  list<ToolCall>  $calls  the calls of one step under one id */
-    protected static function holdsSame(array $calls, ToolCall $call): bool
+    /**
+     * Whether a step holds this same call without a result of its own. A
+     * result is of a call when it fits no other call of the step: by the id
+     * and, where it has one, the second id, and by the tool and the arguments.
+     * One that fits several is of none.
+     *
+     * @param  array<array-key, ToolCall>  $calls  all calls of the step
+     * @param  array<array-key, ToolResult>  $results
+     */
+    protected static function holdsOpen(array $calls, array $results, ToolCall $call): bool
     {
-        foreach ($calls as $one) {
-            if ($one->name === $call->name && StoredArguments::same($one->argumentsForResult(), $call->argumentsForResult())) {
+        $fits = fn (ToolCall $one, string $tool, array $arguments): bool => $one->name === $tool && StoredArguments::same($one->argumentsForResult(), $arguments);
+        $finished = [];
+
+        foreach ($results as $result) {
+            [$id, $second] = [$result->toolCallId, $result->toolCallResultId];
+            $hasOneId = $second === $id || ToolCallIds::isEmpty($second);
+            $of = array_filter($calls, fn (ToolCall $one): bool => ($hasOneId ? in_array($id, [$one->id, $one->resultId], true) : [$one->id, $one->resultId] === [$id, $second])
+                && $fits($one, $result->toolName, $result->args));
+            $at = count($of) === 1 ? array_key_first($of) : null;
+
+            if ($at !== null && $calls[$at]->id === $id) {
+                $finished[$at] = true;
+            }
+        }
+
+        foreach ($calls as $at => $one) {
+            if ($one->id === $call->id && ! isset($finished[$at]) && $fits($one, $call->name, $call->argumentsForResult())) {
                 return true;
             }
         }

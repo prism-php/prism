@@ -141,10 +141,28 @@ $final = Prism::structured()
 
 ### Which step a decision applies to
 
-Decisions apply to one step: the newest assistant message with tool calls in
-the conversation, the resumed step. Messages recorded after it, such as an
-assistant note, a user message, a system message or another tool result
+Decisions start calls in one step only: the newest assistant message with tool
+calls in the conversation, the resumed step. Messages recorded after it, such as
+an assistant note, a user message, a system message or another tool result
 message, do not change which step is resumed.
+
+A no to an earlier question, stored after the later step, stops the same call in
+that step: the same call id, tool and arguments. It is passed over in two
+cases:
+
+1. The question was answered after its own step and before the later step, and a
+   result stored behind its own step, or stored later where it can only be of
+   that call, so that Prism sends it beside it, fits that call and no other call
+   of that step. Prism's own texts that tell no outcome, such as
+   `No approval response provided` or
+   `Tool call has no stored result, it may have run`, are no such result.
+2. The stored result of the earlier call is this same no, already carried out:
+   its reason, or `User denied tool execution` where it has none, and not one of
+   Prism's own texts that tell no outcome.
+
+Use each approval id for one request; an answer under an id used twice can count
+for the other request. Store each answer directly behind its own step, before
+the next one.
 
 An assistant reply stored after an approval ends the wait for that call. If the call has no stored result, it is not run; the model reads `Tool call has no stored result, it may have run`, and the conversation goes on. To run the approved call instead, leave the reply out of the messages. A user message after the approval, an assistant message stored before it, and an assistant message that holds nothing but another approval request do not count as a reply.
 
@@ -163,8 +181,8 @@ step answers that later step's call when it fits it. A result that fits only an
 earlier call is sent beside that call when the conversation shows which call it
 belongs to. When the call was denied and never approved, the result stays
 where you stored it. Every approval-required call gets a result. A call whose
-result is stored does not run. Only the newest step can still
-change. If a later assistant message with tool calls follows a step that was
+result is stored does not run. Only calls of the newest step can still
+start. If a later assistant message with tool calls follows a step that was
 waiting for approval, the earlier step can no longer be resumed: each of its
 approval-required calls that has no result is denied once, whatever was decided
 for it. The text is `Tool call was not run because a later step replaced it` or
@@ -172,6 +190,12 @@ for it. The text is `Tool call was not run because a later step replaced it` or
 when the call was approved. If two calls of different steps share an id and the
 first has no result, a result stored later can be read as the answer to the
 second. Store each result directly after its call.
+
+Known limit: where calls of one step share an id, a stored result cannot always
+be matched to its call. Gemini, Vertex AI and Ollama can then get fewer outputs
+than calls, or a later approved call can be refused. Give each call of a step an
+id of its own. Where you cannot, store each result directly behind its own step,
+with the `toolCallId`, the `toolCallResultId` and the arguments of its own call.
 
 ### Each send runs approved calls
 
