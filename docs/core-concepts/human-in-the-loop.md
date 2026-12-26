@@ -103,7 +103,7 @@ it can name a key twice.
 Resume with the decisions — approved calls execute, denied calls produce a
 denial result the model sees:
 
-An unanswered approval produces `No approval response provided`. An explicit denial without a reason produces `User denied tool execution`; a supplied reason replaces that default. When an approval for the call is stored before the denial and the call has no stored result, the model reads `Tool call has no stored result, it may have run`, followed by your reason. Once a later step follows, the reason can be missing. Each tool call is paired with its own approval through its call id, so a step in which two calls share an id (or two approval requests name one call id, or two approval requests share one approval id) is denied: none of its gated calls run, whatever was decided. Each receives `Tool call was not run because another call in this step has the same id`. A single call that two approval requests name receives the reasons given with the denials instead, or `Not run: this call has more than one question, so it is not clear which answer belongs to it.` when there are none. Approval decisions and the pending call's arguments must be stored and correlated by your application.
+An unanswered approval produces `No approval response provided`. An explicit denial without a reason produces `User denied tool execution`; a supplied reason replaces that default, but is not always passed on (see Known limits in the package's README). When an approval for the call is stored before the denial and the call has no stored result, the model reads `Tool call has no stored result, it may have run`, followed by your reason. Once a later step follows, the reason can be missing. Each tool call is paired with its own approval through its call id, so a step in which two calls share an id (or two approval requests name one call id, or two approval requests share one approval id) is denied: none of its gated calls run, whatever was decided. Each receives `Tool call was not run because another call in this step has the same id`. A single call that two approval requests name receives the reasons given with the denials instead, or `Not run: this call has more than one question, so it is not clear which answer belongs to it.` when there are none. Approval decisions and the pending call's arguments must be stored and correlated by your application.
 
 ```php
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -147,8 +147,8 @@ an assistant note, a user message, a system message or another tool result
 message, do not change which step is resumed.
 
 A no to an earlier question, stored after the later step, stops the same call in
-that step: the same call id, tool and arguments. It is passed over in two
-cases:
+that step: the same call id, tool and arguments. It is passed over in these two
+cases, and in two more under Known limits in the package's README:
 
 1. The question was answered after its own step and before the later step, and a
    result stored behind its own step, or stored later where it can only be of
@@ -158,7 +158,9 @@ cases:
    `Tool call has no stored result, it may have run`, are no such result.
 2. The stored result of the earlier call is this same no, already carried out:
    its reason, or `User denied tool execution` where it has none, and not one of
-   Prism's own texts that tell no outcome.
+   Prism's own texts that tell no outcome. When the reason of a denial follows
+   `Tool call has no stored result, it may have run`, that text counts as a
+   result for case 1.
 
 Use each approval id for one request; an answer under an id used twice can count
 for the other request. Store each answer directly behind its own step, before

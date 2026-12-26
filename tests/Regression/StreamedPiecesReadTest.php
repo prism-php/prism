@@ -82,6 +82,12 @@ function piecesLimit(string $provider): ?string
     return $provider === 'azure' ? 'step limit' : null;
 }
 
+/** Azure sends the result of that call once before it ends the stream so. */
+function piecesRequests(string $provider): int
+{
+    return $provider === 'azure' ? 2 : 1;
+}
+
 function piecesChunk(mixed $choices, string $key = 'choices'): array
 {
     return ['id' => 'c', 'object' => 'chat.completion.chunk', 'created' => 1, 'model' => 'm', $key => $choices];
@@ -148,7 +154,7 @@ it('fails a stream with an index that is no whole number, alone and beside a goo
 it('runs the call once with the arguments of the first choice', function (string $provider, array $between, string $text): void {
     $sent = piecesSend($provider, piecesAround($between));
 
-    expect($sent)->toBe(['failed' => piecesLimit($provider), 'ran' => ['Bob'], 'text' => $text, 'requests' => 1]);
+    expect($sent)->toBe(['failed' => piecesLimit($provider), 'ran' => ['Bob'], 'text' => $text, 'requests' => piecesRequests($provider)]);
 })->with('pieces providers')->with([
     'in one piece' => [fn (): array => [piecesChunk([piecesChoice(piecesCall(['arguments' => PIECES_ARGUMENTS]))])], ''],
     'in two pieces' => [fn (): array => [piecesChunk([piecesChoice(piecesCall(['arguments' => '{"to":']))]), piecesChunk([piecesChoice(piecesCall(['arguments' => '"Bob"}']))])], ''],
@@ -198,7 +204,7 @@ it('leaves out a choice whose index is a very large number', function (string $p
         piecesChunk([piecesChoice(piecesCall(['arguments' => PIECES_ARGUMENTS]))]),
     ]));
 
-    expect($sent)->toBe(['failed' => piecesLimit($provider), 'ran' => ['Bob'], 'text' => '', 'requests' => 1]);
+    expect($sent)->toBe(['failed' => piecesLimit($provider), 'ran' => ['Bob'], 'text' => '', 'requests' => piecesRequests($provider)]);
 })->with('pieces providers')->with(['9223372036854775807', '18446744073709551616', '1e30', '1e999']);
 
 it('fails a stream with an event that is no object', function (string $provider, string $event): void {
@@ -250,7 +256,7 @@ it('reads an index of 0.0 as 0 and leaves out one of 1.0', function (): void {
 it('runs nothing when readable pieces join to invalid JSON', function (string $provider): void {
     $sent = piecesSend($provider, piecesAround([piecesChunk([piecesChoice(piecesCall(['arguments' => '{"to":"Bo']))])]));
 
-    expect([$sent['failed'], $sent['ran'], $sent['requests']])->toBe([piecesLimit($provider), [], 1]);
+    expect([$sent['failed'], $sent['ran'], $sent['requests']])->toBe([piecesLimit($provider), [], piecesRequests($provider)]);
 })->with('pieces providers');
 
 it('reads every recorded chunk as it came', function (): void {

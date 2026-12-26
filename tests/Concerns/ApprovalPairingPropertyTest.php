@@ -2440,11 +2440,37 @@ function g392pDirectShapes(): array
 }
 
 /**
+ * Cases that every run judges beside the drawn ones, by the same check: the
+ * few fixed seeds can miss a rare shape. Each counts for its own shape only,
+ * so it hides no other one that the drawn cases miss.
+ *
+ * @return array<string, array{shape: string, case: array<string, mixed>}>
+ */
+function g392pFixedCases(): array
+{
+    return [
+        // The assistant wrote a text after the yes, and no result is stored: the
+        // call is not run and gets the answer that it may have run.
+        'a reply after a yes' => ['shape' => 'text-after-yes', 'case' => [
+            'calls' => [['id' => 'a', 'tool' => 'gate_x', 'token' => 't0']],
+            'prior' => [],
+            'requests' => [['approvalId' => 'apr_0', 'toolCallId' => 'a']],
+            'responses' => [['approvalId' => 'apr_0', 'approved' => true, 'reason' => null]],
+            'inserts' => [['kind' => 'assistant_text', 'when' => 'after_decision', 'call' => 0, 'tool' => 'gate_x']],
+            'split' => false,
+            'repeat' => 'approve-all',
+            'provider' => 'gemini',
+        ]],
+    ];
+}
+
+/**
  * @param  callable(G392PropertyRng): array<string, mixed>  $generate
  * @param  callable(array<string, mixed>): ?string  $check
  * @param  list<string>  $mustSee  case kinds the fixed seed set at 40+ examples, or any run of 200+, must reach
+ * @param  array<string, array{shape: string, case: array<string, mixed>}>  $fixed  cases judged in every run, whatever the seeds
  */
-function g392pForAll(string $name, int $salt, callable $generate, callable $check, bool $shrinkable = true, ?array $mustSee = null): void
+function g392pForAll(string $name, int $salt, callable $generate, callable $check, bool $shrinkable = true, ?array $mustSee = null, array $fixed = []): void
 {
     $mustSee ??= g392pDirectShapes();
     $checked = 0;
@@ -2467,6 +2493,23 @@ function g392pForAll(string $name, int $salt, callable $generate, callable $chec
     }
 
     expect($checked)->toBe(count($seeds));
+
+    foreach ($fixed as $which => ['shape' => $shape, 'case' => $case]) {
+        $drawn = G392PropertyFake::$seen;
+        G392PropertyFake::$seen = [];
+        $violation = $check($case);
+        fwrite(STDERR, sprintf("%s: fixed case '%s' judged once\n", $name, $which));
+
+        if ($violation !== null) {
+            throw new RuntimeException(sprintf(
+                "Property '%s' failed.\nseed: none, fixed case '%s'\nviolation: %s\nminimal case: %s\nminimal violation: %s\nfull case: %s",
+                $name, $which, $violation, json_encode($case), $violation, json_encode($case),
+            ));
+        }
+
+        expect(G392PropertyFake::$seen)->toHaveKey($shape);
+        G392PropertyFake::$seen = [...$drawn, $shape => true];
+    }
 
     // Every shape must be reached on the fixed seed set at its default size
     // (40, what CI runs) or larger, and by any run of 200 or more examples. A
@@ -2687,7 +2730,7 @@ function g392pOutputsOnWire(array $body): array
     foreach ($body['contents'] ?? [] as $content) {
         foreach ($content['parts'] as $part) {
             if (isset($part['functionCall'])) {
-                $open[] = array_push($read, [$part['functionCall']['args']['token']]) - 1;
+                $open[] = array_push($read, [((array) $part['functionCall']['args'])['token']]) - 1;
             } elseif (isset($part['functionResponse'])) {
                 $read[array_shift($open) ?? 'no call'][] = json_decode((string) $part['functionResponse']['response']['content'], true);
             }
@@ -2729,7 +2772,7 @@ it('pairs every approval with its own call on resume, and nothing runs twice', f
     };
 
     try {
-        g392pForAll("direct history, {$path}", $salt, $generate, fn (array $case): ?string => g392pCheckDirect($case, $path));
+        g392pForAll("direct history, {$path}", $salt, $generate, fn (array $case): ?string => g392pCheckDirect($case, $path), fixed: g392pFixedCases());
     } finally {
         foreach (G392PropertyFake::$open as $shape => $seeds) {
             fwrite(STDERR, sprintf("direct history, %s: open shape %s met %d times in a run of %d, Gemini cases only, limit %d, seeds: %s\n", $path, $shape, count($seeds), $size, g392pOpenLimit($shape, $size), $seeds === [] ? 'none' : implode(', ', $seeds)));

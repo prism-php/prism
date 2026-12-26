@@ -257,7 +257,8 @@ it('runs no call with a second question whose call id is no text', function (str
     $step = new AssistantMessage('', [noQuestionCall($format, '5', 'pay')], [], array_map(ToolApprovalRequest::fromArray(...), $otherFirst ? array_reverse($asks) : $asks));
     [$seen] = noQuestionSend($format, $way, [$step, noQuestionAnswers(...array_map(fn (array $answer): ToolApprovalResponse => noQuestionAnswer(...$answer), $answers))]);
 
-    noQuestionIs($seen, [], [in_array(false, array_column($answers, 1), true) ? 'TOO_MUCH' : 'Not run: this call has more than one question, so it is not clear which answer belongs to it.']);
+    // The second question names no call, so the reason of its denial is given to none.
+    noQuestionIs($seen, [], [in_array(['q1', false], $answers, true) ? 'TOO_MUCH' : 'Not run: this call has more than one question, so it is not clear which answer belongs to it.']);
 })->with(noQuestionRows(['' => []], ['anthropic', 'chat']))->with([
     'a number' => [['tool_call_id' => 5]], 'a float' => [['tool_call_id' => 5.0]], 'nothing' => [['tool_call_id' => null]], 'missing' => [[]], 'a list' => [['tool_call_id' => ['5']]], 'an object' => [['tool_call_id' => (object) ['id' => '5']]],
 ])->with(['behind the other' => [false], 'before the other' => [true]])->with([
