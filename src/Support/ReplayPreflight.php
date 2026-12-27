@@ -127,7 +127,8 @@ class ReplayPreflight
         }
 
         // These formats pair a result by the tool's name. Where no tool runs,
-        // the request goes out as stored.
+        // the request goes out as stored, with the results of one tool in a
+        // step in the order of its calls where each has one.
         if ($approvedCallRuns && in_array($provider, ['Gemini', 'Vertex', 'Ollama'], true)) {
             ToolCallIds::refuseUnpairableByName($messages);
         }

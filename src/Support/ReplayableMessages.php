@@ -60,15 +60,23 @@ class ReplayableMessages
     /**
      * The conversation in the order it is stored, where its results do not all
      * pair with a call and no tool runs before the request goes out: the
-     * provider decides. Only a Responses call without a call_id is given its
-     * own id, since that format sends none without one.
+     * provider decides. A Responses call without a call_id is given its own id,
+     * since that format sends none without one. Where the format pairs by the
+     * tool's name, the results of one tool behind a step, also behind a user
+     * turn, are put in the order of its calls where each has one
+     * (ResultsInCallOrder), unless the list holds an entry that is no message
+     * or no call.
      *
      * @param  Message[]  $stored
      * @return Message[]
      */
     public static function asStored(array $stored, string $pairing): array
     {
-        return $pairing === ToolCallIds::BY_CALL_ID ? CallsWithoutCallId::pairedByTheirOwnId($stored) : $stored;
+        return match (true) {
+            $pairing === ToolCallIds::BY_CALL_ID => CallsWithoutCallId::pairedByTheirOwnId($stored),
+            $pairing === ToolCallIds::BY_NAME && StoredEntries::readable($stored) === $stored => ResultsInCallOrder::of($stored, userTurnCloses: false),
+            default => $stored,
+        };
     }
 
     /**

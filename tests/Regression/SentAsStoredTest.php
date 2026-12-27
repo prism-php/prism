@@ -188,6 +188,10 @@ dataset('as stored chats', [
         [new AssistantMessage('', [asStoredCall($f, 'c1', '', arguments: '{"to":"A')]), asStoredResult($f, 'c1', '', AS_STORED_UNREAD, arguments: []), new UserMessage('WAIT'), new AssistantMessage('', [asStoredCall($f, 'c1', '', arguments: [])]), asStoredResult($f, 'c1', '', 'SEEN', arguments: []), new UserMessage('NEXT')],
         ['call c1 -', 'result c1 '.AS_STORED_UNREAD, 'WAIT', 'call c1 -', 'result c1 SEEN', 'NEXT'], false, true,
     ]],
+    'two results of one tool in the other order, and one of no call' => [fn (string $f): array => [
+        [new AssistantMessage('', [asStoredCall($f, 'c1', 'A'), asStoredCall($f, 'c2', 'B')]), asStoredResult($f, 'c2', 'B', 'SEEN_B'), asStoredResult($f, 'c1', 'A', 'SEEN_A'), asStoredResult($f, 'c9', 'Z', 'LOST'), new UserMessage('NEXT')],
+        ['call c1 A', 'call c2 B', 'result c2 SEEN_B', 'result c1 SEEN_A', 'result c9 LOST', 'NEXT'], false,
+    ]],
 ]);
 
 it('sends the conversation in the order it is stored when no tool runs', function (string $format, bool $stream, Closure $chat): void {
