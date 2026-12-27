@@ -432,7 +432,7 @@ it('sends no request with a message class of the application', function (string 
     Http::assertNothingSent();
 })->with('paired by name')->with([
     'where every result has its call' => [fn (): array => [new UserMessage('GO')]],
-    'where another result fits no call' => [fn (): array => pairedByNameBefore()],
+    'where another result fits no call' => [pairedByNameBefore(...)],
 ]);
 
 dataset('paired by name, damaged', [
