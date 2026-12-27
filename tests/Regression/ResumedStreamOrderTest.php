@@ -255,7 +255,7 @@ it('sends a result that is stored after a later message beside its call', functi
         ]);
 })->with(['anthropic', 'responses', 'chat', 'gemini'])->with('resumed decisions')->with('resumed ends');
 
-it('sends a result after a later step once, and where it is stored when a stored no contradicts it', function (string $format, Closure $results, array $decisions, array $wire): void {
+it('sends a result after a later step once, and where it is stored when a stored no contradicts it', function (string $format, Closure $results, array $decisions, array $wire, ?array $onGemini = null): void {
     [$go, $turn] = resumedWaiting($format, ['Bob' => true]);
     $run = resumedSend($format, [
         $go, $turn, new ToolResultMessage([], array_map(fn (bool $approved): ToolApprovalResponse => new ToolApprovalResponse('apr_Bob', $approved), $decisions)),
@@ -264,10 +264,13 @@ it('sends a result after a later step once, and where it is stored when a stored
 
     // Nothing runs, so the conversation goes out.
     expect([$run['code'], $run['ran'], count($run['bodies'])])->toBe([null, [], 1])
-        ->and(resumedOnWire($run['bodies'][0]))->toBe($wire);
+        ->and(resumedOnWire($run['bodies'][0]))->toBe($format === 'gemini' ? $onGemini ?? $wire : $wire);
 })->with(['anthropic', 'responses', 'chat', 'gemini'])->with([
     'a second result for the call' => [fn (string $format): array => [resumedResult($format, 'Bob', 'PAID_Bob'), resumedResult($format, 'Bob', 'PAID_Bob')], [true], ['GO', 'call Bob', 'result PAID_Bob', 'call Cid', 'result PAID_Cid', 'DONE', 'NEXT']],
-    'a result of the tool after a stored no' => [fn (string $format): array => [resumedResult($format, 'Bob', 'PAID_Bob')], [false], ['GO', 'call Bob', 'result Tool call has no stored result, it may have run', 'call Cid', 'result PAID_Bob', 'result PAID_Cid', 'DONE', 'NEXT']],
+    // Gemini is sent the conversation "with the results of one tool in a step in
+    // the order of its calls where each has one". Cid's is the only call of the
+    // later step: its result goes first, and Bob's, of no call there, behind it.
+    'a result of the tool after a stored no' => [fn (string $format): array => [resumedResult($format, 'Bob', 'PAID_Bob')], [false], ['GO', 'call Bob', 'result Tool call has no stored result, it may have run', 'call Cid', 'result PAID_Bob', 'result PAID_Cid', 'DONE', 'NEXT'], ['GO', 'call Bob', 'result Tool call has no stored result, it may have run', 'call Cid', 'result PAID_Cid', 'result PAID_Bob', 'DONE', 'NEXT']],
 ]);
 
 /**
@@ -466,6 +469,10 @@ it('refuses a stored answer that names another call while an approved call would
     // The yes still counts across a question, not across a reply or a later step.
     $wire = match (true) {
         $said === ['WAIT'] => [],
+        // Gemini is sent the conversation "with the results of one tool in a step in
+        // the order of its calls where each has one". Bob's is the only call: its
+        // text goes first, and the one stored for Eve, who has no call, behind it.
+        $format === 'gemini' && in_array('DONE', $said, true) => [['GO', 'call Bob', 'WAIT', 'DONE', 'NEXT', 'result '.RESUMED_NO_RESULT, 'result '.RESUMED_UNDECIDED]],
         in_array('DONE', $said, true) => [['GO', 'call Bob', 'WAIT', 'DONE', 'NEXT', 'result '.RESUMED_UNDECIDED, 'result '.RESUMED_NO_RESULT]],
         default => [['GO', 'call Bob', 'result '.RESUMED_NO_RESULT, 'WAIT', 'call Cid', 'result PAID_Cid', 'result '.RESUMED_UNDECIDED, 'NEXT']],
     };
