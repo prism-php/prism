@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Text;
 
 use Illuminate\Support\Collection;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Usage;
@@ -46,10 +47,12 @@ readonly class ResponseBuilder
         // approval requests and the results of the tools it did run. Leaving
         // them out made the documented resume, [...$response->messages,
         // $decisions], deny every approval ("No approval response provided")
-        // and replay tool calls with no output, which providers refuse.
+        // and replay tool calls with no output, which providers refuse. A call
+        // of a reply that ended early never ran and never gets an output, so
+        // the message leaves it out; the step and the response still show it.
         $messages->push(new AssistantMessage(
             content: $finalStep->text,
-            toolCalls: $finalStep->toolCalls,
+            toolCalls: self::endedEarly($finalStep) ? [] : $finalStep->toolCalls,
             additionalContent: $additionalContent,
             toolApprovalRequests: $finalStep->toolApprovalRequests,
         ));
@@ -70,6 +73,12 @@ readonly class ResponseBuilder
             additionalContent: $this->responseAdditionalContent(),
             raw: $finalStep->raw,
         );
+    }
+
+    protected static function endedEarly(Step $step): bool
+    {
+        return $step->toolResults === [] && $step->toolApprovalRequests === []
+            && in_array($step->finishReason, [FinishReason::Length, FinishReason::ContentFilter, FinishReason::Refusal, FinishReason::Error], true);
     }
 
     /** @return array<string, mixed> */

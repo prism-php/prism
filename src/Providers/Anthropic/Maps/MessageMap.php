@@ -12,11 +12,16 @@ use Prism\Prism\Contracts\DeclaresCacheStability;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\CacheStability;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStoredContentRefused;
+use Prism\Prism\Exceptions\PrismUnresolvedToolResult;
 use Prism\Prism\Providers\Anthropic\Concerns\NormalizesCacheControl;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
 use Prism\Prism\Providers\Support\Payload;
 use Prism\Prism\Support\Json;
+use Prism\Prism\Support\MessageFields;
 use Prism\Prism\Support\ReplayGuards;
+use Prism\Prism\Support\StoredCitations;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -28,6 +33,12 @@ use Prism\Prism\ValueObjects\ToolResult;
 
 class MessageMap
 {
+    /** The keys that say what a stored block is, and which call it is. */
+    protected const BLOCK_KEYS = ['type', 'id', 'tool_use_id'];
+
+    /** A stored block's position, carried through replay; no stored key can be it. */
+    protected const REPLAY_SOURCE = "\0replay_source";
+
     use FiltersEmptyValues;
     use NormalizesCacheControl;
 
@@ -42,14 +53,23 @@ class MessageMap
             throw new PrismException('Anthropic does not support SystemMessages in the messages array. Use withSystemPrompt or withSystemPrompts instead.');
         }
 
+        $answered = [];
+
+        foreach ($messages as $message) {
+            if ($message instanceof ToolResultMessage) {
+                $answered = [...$answered, ...array_map(fn (ToolResult $result): string => $result->toolCallId, array_values($message->toolResults))];
+            }
+        }
+
+        // A tool message that holds only decisions has nothing to send.
+        $messages = array_values(array_filter($messages, fn (Message $message): bool => ! $message instanceof ToolResultMessage || $message->toolResults !== []));
+
         // Cache hints are placed before empty assistant turns are dropped: the
         // hint reads a message's position, and dropping first would shift it.
         $mappedMessages = self::withoutEmptyAssistantMessages(self::applyCacheHints($messages, array_map(
-            fn (Message $message): array => self::mapMessage($message, $requestProviderOptions),
+            fn (Message $message): array => self::mapMessage($message, $requestProviderOptions, $answered),
             $messages
         )));
-
-        self::refuseUnpairedBlocks($mappedMessages);
 
         if (isset($requestProviderOptions['tool_result_cache_type'])) {
             $lastToolResultIndex = null;
@@ -72,6 +92,18 @@ class MessageMap
         }
 
         return $mappedMessages;
+    }
+
+    /**
+     * Refuses a reply that map() would refuse once it is stored.
+     *
+     * @throws PrismStoredContentRefused
+     */
+    public static function refuseUnsendable(AssistantMessage $reply): void
+    {
+        $id = fn (ToolCall $toolCall): string => $toolCall->id;
+
+        ReplayGuards::refuseUnsendable($reply->toolCalls, $id, fn (): array => self::mapAssistantMessage($reply, array_values(array_map($id, $reply->toolCalls))));
     }
 
     /**
@@ -103,13 +135,14 @@ class MessageMap
 
     /**
      * @param  array<string, mixed>  $requestProviderOptions
+     * @param  list<string>  $answered  the ids of the calls the request's results answer
      * @return array<string, mixed>
      */
-    protected static function mapMessage(Message $message, array $requestProviderOptions = []): array
+    protected static function mapMessage(Message $message, array $requestProviderOptions = [], array $answered = []): array
     {
         return match ($message::class) {
             UserMessage::class => self::mapUserMessage($message, $requestProviderOptions),
-            AssistantMessage::class => self::mapAssistantMessage($message),
+            AssistantMessage::class => self::mapAssistantMessage($message, $answered),
             ToolResultMessage::class => self::mapToolResultMessage($message),
             default => throw new Exception('Could not map message type '.$message::class),
         };
@@ -145,7 +178,7 @@ class MessageMap
                 // may be the integer 0, which is real output.
                 return Payload::compact([
                     'type' => 'tool_result',
-                    'tool_use_id' => $toolResult->toolCallId,
+                    'tool_use_id' => ToolCallIds::sent($toolResult->toolCallId),
                     'content' => $toolResult->result,
                     'cache_control' => $isLastResult ? self::normalizeCacheControl($message) : null,
                 ]);
@@ -184,23 +217,14 @@ class MessageMap
             return new \stdClass;
         }
 
-        // Input stored decoded: an object stays one; anything else is not.
-        if (is_array($input)) {
-            return $input === [] || ! array_is_list($input) ? (object) $input : new \stdClass;
-        }
-
-        if (! is_string($input)) {
-            return new \stdClass;
-        }
-
-        $call = new ToolCall('', '', $input);
+        $call = new ToolCall('', '', (string) $input);
 
         if ($call->hasMalformedArguments()) {
             return new \stdClass;
         }
 
         try {
-            return Json::decode($input, preservingContainerTypes: true);
+            return Json::decode((string) $input, preservingContainerTypes: true);
         } catch (JsonException) {
             return $call->argumentsAsObject();
         }
@@ -210,20 +234,23 @@ class MessageMap
      * Replay precedence: `content_blocks` (the ordered response content) >
      * `thinking_blocks` > the legacy `thinking`/`thinking_signature` pair.
      *
+     * @param  list<string>  $answered  the ids of the calls the request's results answer
      * @return array<string, mixed>
      */
-    protected static function mapAssistantMessage(AssistantMessage $message): array
+    protected static function mapAssistantMessage(AssistantMessage $message, array $answered = []): array
     {
         $cacheControl = self::normalizeCacheControl($message);
 
         if (is_array($message->additionalContent['content_blocks'] ?? null)) {
-            return self::mapAssistantContentBlocks($message, $message->additionalContent['content_blocks'], $cacheControl);
+            return self::mapAssistantContentBlocks(self::pairedContentBlocks($message, $message->additionalContent['content_blocks'], $answered), $cacheControl);
         }
 
         $content = self::mapAssistantThinking($message);
 
-        if (isset($message->additionalContent['citations'])) {
-            foreach ($message->additionalContent['citations'] as $part) {
+        $citations = StoredCitations::of($message);
+
+        if ($citations !== []) {
+            foreach ($citations as $part) {
                 $content[] = self::withoutEmptyValues(CitationsMapper::mapToAnthropic($part));
             }
         } elseif ($message->content !== '') {
@@ -236,7 +263,7 @@ class MessageMap
         $toolCalls = $message->toolCalls
             ? array_map(fn (ToolCall $toolCall): array => [
                 'type' => 'tool_use',
-                'id' => $toolCall->id,
+                'id' => ToolCallIds::sent($toolCall->id),
                 'name' => $toolCall->name,
                 'input' => $toolCall->argumentsAsObject(),
             ], $message->toolCalls)
@@ -245,12 +272,12 @@ class MessageMap
         if (isset($message->additionalContent['provider_tool_calls'])) {
             foreach (self::storedList($message->additionalContent['provider_tool_calls']) as $toolCall) {
                 // Server-executed tool use only. A client `tool_use` here would
-                // be a call no tool result was checked against.
+                // be a call none of the turn's tool calls made. An entry with
+                // no type is server tool use, as it always has been.
                 $toolCall += ['type' => 'server_tool_use'];
-                ReplayGuards::refuseAmbiguousStoredContent([$toolCall]);
 
                 if (! in_array($toolCall['type'], ContentBlocks::SERVER_TOOL_USE_TYPES, true)) {
-                    throw PrismException::unreplayableStoredContent();
+                    throw new PrismStoredContentRefused;
                 }
 
                 $content[] = Payload::compact([
@@ -265,10 +292,8 @@ class MessageMap
         if (isset($message->additionalContent['provider_tool_results'])) {
             foreach (self::storedList($message->additionalContent['provider_tool_results']) as $toolResult) {
                 // A server tool's result only, never a client `tool_result`.
-                ReplayGuards::refuseAmbiguousStoredContent([$toolResult]);
-
-                if (! self::isServerToolResultType($toolResult['type'])) {
-                    throw PrismException::unreplayableStoredContent();
+                if (! self::isServerToolResultType($toolResult['type'] ?? null)) {
+                    throw new PrismStoredContentRefused;
                 }
 
                 $content[] = Payload::compact([
@@ -363,77 +388,147 @@ class MessageMap
     }
 
     /**
-     * The stored blocks of a turn, then every call of the turn they do not
-     * hold, so a tool result never goes out without its tool_use.
+     * The stored blocks are sent in place of the turn's calls, so each stored
+     * tool_use must BE one of those calls: same id, same tool name and same
+     * input, with no two blocks claiming one call, and it is sent with that
+     * call's own input. A client tool_result never belongs in an assistant
+     * turn, and every block names its type as the provider writes it.
+     * Anything else would tell the provider something about the turn's tool
+     * calls that is not what they were, and the request is refused.
      *
-     * A stored tool_use holds a call only when it IS that call: same id, same
-     * name, same input. One that holds none of the turn's calls is a call no
-     * result was checked against, and is refused; one that only shares a
-     * call's id is a duplicate.
+     * Checks the blocks as they will be replayed and returns the stored blocks
+     * with each paired call's input in place, for mapAssistantContentBlocks().
+     *
+     * A call the blocks do not hold is added after them when a result answers
+     * it, so that the result has its call. A call they hold and replay leaves
+     * out, one the provider declined before a fallback, is never added: a
+     * result of it answers nothing and is refused.
      *
      * @param  array<array-key, mixed>  $contentBlocks
-     * @param  array<string, mixed>|null  $cacheControl
-     * @return array<string, mixed>
+     * @param  list<string>  $answered  the ids of the calls the request's results answer
+     * @return array<int, array<string, mixed>>
+     *
+     * @throws PrismStoredContentRefused
+     * @throws PrismUnresolvedToolResult
      */
-    protected static function mapAssistantContentBlocks(AssistantMessage $message, array $contentBlocks, ?array $cacheControl): array
+    protected static function pairedContentBlocks(AssistantMessage $message, array $contentBlocks, array $answered = []): array
     {
-        ReplayGuards::refuseAmbiguousStoredContent($contentBlocks);
+        // One id, one call: a turn whose calls share an id cannot say which
+        // of them a stored block is.
+        $ids = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $message->toolCalls);
 
+        if (count($ids) !== count(array_unique($ids))) {
+            throw new PrismStoredContentRefused;
+        }
+
+        $contentBlocks = array_values($contentBlocks);
+
+        foreach ($contentBlocks as $key => $block) {
+            // A block says what it is, and which call it is, once: a second
+            // spelling could be read in place of the first.
+            if (! is_array($block) || ! is_string($block['type'] ?? null) || array_key_exists(self::REPLAY_SOURCE, $block)
+                || MessageFields::respells($block, self::BLOCK_KEYS) || ! ContentBlocks::isReadable($block)) {
+                throw new PrismStoredContentRefused;
+            }
+
+            if ($block['type'] === 'tool_use' && ! is_string($block['id'] ?? null)) {
+                throw new PrismStoredContentRefused;
+            }
+
+            // A tool_use block is sent under its own id: an empty one pairs nothing.
+            if ($block['type'] === 'tool_use') {
+                ToolCallIds::sent($block['id']);
+            }
+
+            // An input a host decoded as an object is the map it writes.
+            if (is_object($block['input'] ?? null)) {
+                $contentBlocks[$key]['input'] = ReplayGuards::asArray($block['input']);
+            }
+        }
+
+        // Each block carries its position through replay, so a paired call's
+        // input is written back to the very block it was compared with.
         /** @var array<int, array<string, mixed>> $contentBlocks */
-        $content = ContentBlocks::forReplay($contentBlocks);
+        $content = ContentBlocks::forReplay(array_map(
+            fn (array $block, int $key): array => [...$block, self::REPLAY_SOURCE => $key],
+            $contentBlocks,
+            array_keys($contentBlocks),
+        ));
+
+        $unclaimed = array_map(
+            fn (ToolCall $toolCall): array => [$toolCall, ReplayGuards::canonical(ReplayGuards::callArguments($toolCall))],
+            $message->toolCalls,
+        );
 
         foreach ($content as $block) {
-            if (($block['type'] ?? null) === 'tool_result') {
-                throw PrismException::unreplayableStoredContent();
+            $type = $block['type'] ?? null;
+
+            // Block types are lower-case words; a type written any other way
+            // (padded, cased) would pass by every check that names one.
+            if (! is_string($type) || preg_match('/\A[a-z][a-z0-9_]*\z/', $type) !== 1 || $type === 'tool_result') {
+                throw new PrismStoredContentRefused;
             }
-        }
 
-        $unclaimed = [];
-
-        foreach ($content as $index => $block) {
-            if (($block['type'] ?? null) === 'tool_use') {
-                if (! ReplayGuards::isWellFormedId($block['id'] ?? null)) {
-                    throw PrismException::invalidToolCallId();
-                }
-
-                $unclaimed[$index] = ReplayGuards::canonical($block['input'] ?? null);
+            if ($type !== 'tool_use') {
+                continue;
             }
-        }
 
-        foreach ($message->toolCalls as $toolCall) {
-            $input = $toolCall->argumentsAsObject();
-            $canonical = ReplayGuards::canonical($input);
+            // Read as a call reads its arguments, so both sides are in one form.
+            $input = ReplayGuards::canonical(ReplayGuards::callArguments(
+                new ToolCall('', '', ToolCall::storableArguments($block['input'] ?? null))
+            ));
             $held = null;
 
-            foreach ($unclaimed as $index => $storedInput) {
-                if ($content[$index]['id'] === $toolCall->id
-                    && ($content[$index]['name'] ?? null) === $toolCall->name
-                    && $storedInput === $canonical) {
-                    $held = $index;
+            foreach ($unclaimed as $key => [$toolCall, $arguments]) {
+                if (($block['id'] ?? null) === $toolCall->id
+                    && ($block['name'] ?? null) === $toolCall->name
+                    && $input === $arguments) {
+                    $held = $key;
 
                     break;
                 }
             }
 
-            if ($held !== null) {
-                unset($unclaimed[$held]);
+            if ($held === null) {
+                throw new PrismStoredContentRefused;
+            }
 
+            // What was compared is what is sent: the call's own arguments.
+            // Held as a map, the form replay reads a stored input in.
+            $contentBlocks[$block[self::REPLAY_SOURCE]]['input'] = ReplayGuards::asArray(ReplayGuards::callArguments($unclaimed[$held][0]));
+            unset($unclaimed[$held]);
+        }
+
+        $stored = array_column(array_filter($contentBlocks, fn (array $block): bool => $block['type'] === 'tool_use'), 'id');
+
+        foreach ($unclaimed as [$toolCall]) {
+            if (! in_array($toolCall->id, $answered, true)) {
                 continue;
             }
 
-            $content[] = [
+            if (in_array($toolCall->id, $stored, true)) {
+                throw new PrismUnresolvedToolResult;
+            }
+
+            $contentBlocks[] = [
                 'type' => 'tool_use',
                 'id' => $toolCall->id,
                 'name' => $toolCall->name,
-                'input' => $input,
+                'input' => ReplayGuards::asArray(ReplayGuards::callArguments($toolCall)),
             ];
         }
 
-        self::refuseDuplicateIds([['content' => $content]]);
+        return $contentBlocks;
+    }
 
-        if ($unclaimed !== []) {
-            throw PrismException::unreplayableStoredContent();
-        }
+    /**
+     * @param  array<int, array<string, mixed>>  $contentBlocks
+     * @param  array<string, mixed>|null  $cacheControl
+     * @return array<string, mixed>
+     */
+    protected static function mapAssistantContentBlocks(array $contentBlocks, ?array $cacheControl): array
+    {
+        $content = ContentBlocks::forReplay($contentBlocks);
 
         return [
             'role' => 'assistant',
@@ -442,122 +537,19 @@ class MessageMap
     }
 
     /**
-     * The request as Anthropic pairs it: no two tool-use blocks (client,
-     * server or MCP) share an id, no two results name one, every id is a
-     * non-empty well-formed string, and every client tool_result after an
-     * assistant turn answers exactly one tool_use of the last assistant turn
-     * before it.
-     *
-     * @param  array<int, array<string, mixed>>  $mappedMessages
-     *
-     * @throws PrismException `invalid_tool_call_id`, `duplicate_tool_call_id`, `unresolved_tool_result`
-     */
-    protected static function refuseUnpairedBlocks(array $mappedMessages): void
-    {
-        self::refuseDuplicateIds($mappedMessages);
-        $lastAssistant = null;
-
-        foreach ($mappedMessages as $message) {
-            if (($message['role'] ?? null) === 'assistant') {
-                $lastAssistant = $message;
-
-                continue;
-            }
-
-            foreach (self::blocksOf($message) as $block) {
-                // Results before any assistant turn continue a conversation
-                // held elsewhere; the conversation checks refuse any that name
-                // a call of this request. Anthropic reads consecutive user
-                // turns as one, so a result answers the last assistant turn.
-                if (($block['type'] ?? null) !== 'tool_result') {
-                    continue;
-                }
-                if ($lastAssistant === null) {
-                    continue;
-                }
-                $holders = 0;
-
-                foreach (self::blocksOf($lastAssistant) as $candidate) {
-                    if (($candidate['type'] ?? null) === 'tool_use' && ($candidate['id'] ?? null) === $block['tool_use_id']) {
-                        $holders++;
-                    }
-                }
-
-                if ($holders !== 1) {
-                    throw PrismException::unresolvedToolResult();
-                }
-            }
-        }
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>>  $mappedMessages
-     *
-     * @throws PrismException `invalid_tool_call_id`, `duplicate_tool_call_id`
-     */
-    protected static function refuseDuplicateIds(array $mappedMessages): void
-    {
-        $useIds = [];
-        $resultIds = [];
-
-        foreach ($mappedMessages as $message) {
-            foreach (self::blocksOf($message) as $block) {
-                $type = $block['type'] ?? null;
-
-                if (in_array($type, ['tool_use', ...ContentBlocks::SERVER_TOOL_USE_TYPES], true)) {
-                    $id = $block['id'] ?? null;
-
-                    if (! ReplayGuards::isWellFormedId($id)) {
-                        throw PrismException::invalidToolCallId();
-                    }
-
-                    if (isset($useIds[$id])) {
-                        throw PrismException::duplicateToolCallId();
-                    }
-
-                    $useIds[$id] = true;
-                } elseif (is_string($type) && ($type === 'tool_result' || str_ends_with($type, '_tool_result'))) {
-                    $id = $block['tool_use_id'] ?? null;
-
-                    if (! ReplayGuards::isWellFormedId($id)) {
-                        throw PrismException::invalidToolCallId();
-                    }
-
-                    if (isset($resultIds[$id])) {
-                        throw PrismException::duplicateToolCallId();
-                    }
-
-                    $resultIds[$id] = true;
-                }
-            }
-        }
-    }
-
-    /**
-     * @param  array<array-key, mixed>  $message
-     * @return list<array<string, mixed>>
-     */
-    protected static function blocksOf(array $message): array
-    {
-        $content = $message['content'] ?? null;
-
-        return is_array($content) ? array_values(array_filter($content, is_array(...))) : [];
-    }
-
-    /**
      * @return list<array<string, mixed>>
      *
-     * @throws PrismException `unreplayable_stored_content` for anything but a list
+     * @throws PrismStoredContentRefused for anything but a list of objects
      */
     protected static function storedList(mixed $stored): array
     {
         if (! is_array($stored) || ! array_is_list($stored)) {
-            throw PrismException::unreplayableStoredContent();
+            throw new PrismStoredContentRefused;
         }
 
         foreach ($stored as $item) {
             if (! is_array($item)) {
-                throw PrismException::unreplayableStoredContent();
+                throw new PrismStoredContentRefused;
             }
         }
 
@@ -567,7 +559,9 @@ class MessageMap
 
     protected static function isServerToolResultType(mixed $type): bool
     {
-        return is_string($type) && $type !== 'tool_result' && str_ends_with($type, '_tool_result');
+        // Written as the provider writes it: a lower-case server tool's name
+        // before `_tool_result`. A client `tool_result` has no such name.
+        return is_string($type) && preg_match('/\A[a-z][a-z0-9_]*_tool_result\z/', $type) === 1;
     }
 
     /**
@@ -579,11 +573,11 @@ class MessageMap
             // Replayed as stored, so only what may be there: thinking and
             // redacted thinking. Anything else would reach the provider unchecked.
             $blocks = array_values($message->additionalContent['thinking_blocks']);
-            ReplayGuards::refuseAmbiguousStoredContent($blocks);
 
             foreach ($blocks as $block) {
-                if (! in_array($block['type'] ?? null, ContentBlocks::THINKING_TYPES, true)) {
-                    throw PrismException::unreplayableStoredContent();
+                if (! is_array($block) || ! in_array($block['type'] ?? null, ContentBlocks::THINKING_TYPES, true)
+                    || MessageFields::respells($block, self::BLOCK_KEYS) || ! ContentBlocks::isReadable($block)) {
+                    throw new PrismStoredContentRefused;
                 }
             }
 

@@ -71,7 +71,7 @@ class Text
                 id: $prediction->id,
                 model: $request->model(),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [
                 'metrics' => $prediction->metrics,

@@ -51,6 +51,7 @@ $results = new ToolResultMessage([
         toolName: $pendingCall->name,
         args: $pendingCall->arguments(),
         result: MyCrm::search($pendingCall->arguments()['query']),
+        toolCallResultId: $pendingCall->resultId,
     ),
 ]);
 
@@ -95,10 +96,14 @@ foreach ($step->toolApprovalRequests as $request) {
 }
 ```
 
+Before you ask a person about a call, show them `$toolCall->arguments()`, the
+value your tool receives. `$toolCall->arguments` can hold the text as it came:
+it can name a key twice.
+
 Resume with the decisions — approved calls execute, denied calls produce a
 denial result the model sees:
 
-An unanswered approval produces `No approval response provided`. An explicit denial without a reason produces `User denied tool execution`; a supplied reason replaces that default. Each tool call is paired with its own approval through its call id, so a step in which two calls share an id (or two approval requests name one call id, or two approval requests share one approval id) is denied: none of its gated calls run, whatever was decided, and each receives `Tool call was not run because another call in this step has the same id`. Approval decisions and the pending call's arguments must be stored and correlated by your application.
+An unanswered approval produces `No approval response provided`. An explicit denial without a reason produces `User denied tool execution`; a supplied reason replaces that default, but is not always passed on (see Known limits in the package's README). When an approval for the call is stored before the denial and the call has no stored result, the model reads `Tool call has no stored result, it may have run`, followed by your reason. Once a later step follows, the reason can be missing. Each tool call is paired with its own approval through its call id, so a step in which two calls share an id (or two approval requests name one call id, or two approval requests share one approval id) is denied: none of its gated calls run, whatever was decided. Each receives `Tool call was not run because another call in this step has the same id`, except in the known limit below. A single call that two approval requests name receives the reasons given with the denials instead, or `Not run: this call has more than one question, so it is not clear which answer belongs to it.` when there are none. Approval decisions and the pending call's arguments must be stored and correlated by your application.
 
 ```php
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -116,6 +121,10 @@ $final = Prism::text()
     ->asText();
 ```
 
+Only `true`, `1` and `"1"` approve a call. `false`, `0` and `"0"` deny it, with your reason if you give one. Any other stored value also denies it, whatever the reason says, and the model reads `Not approved: the stored answer was not a clear yes.` Convert the value of a form or a database column to `true` or `false` before you build the response.
+
+Store an answer under the approval id exactly as the request gave it. A denial under a different id may not stop the call.
+
 A structured response has no `messages` list. Resume it from the last step,
 whose messages end with the assistant's tool calls and their approval requests:
 
@@ -132,10 +141,32 @@ $final = Prism::structured()
 
 ### Which step a decision applies to
 
-Decisions apply to one step: the newest assistant message with tool calls in
-the conversation, the resumed step. Messages recorded after it, such as an
-assistant note, a user message, a system message or another tool result
+Decisions start calls in one step only: the newest assistant message with tool
+calls in the conversation, the resumed step. Messages recorded after it, such as
+an assistant note, a user message, a system message or another tool result
 message, do not change which step is resumed.
+
+A no to an earlier question, stored after the later step, stops the same call in
+that step: the same call id, tool and arguments. It is passed over in these two
+cases, and in two more under Known limits in the package's README:
+
+1. The question was answered after its own step and before the later step, and a
+   result stored behind its own step, or stored later where it can only be of
+   that call, so that Prism sends it beside it, fits that call and no other call
+   of that step. Prism's own texts that tell no outcome, such as
+   `No approval response provided` or
+   `Tool call has no stored result, it may have run`, are no such result.
+2. The stored result of the earlier call is this same no, already carried out:
+   its reason, or `User denied tool execution` where it has none, and not one of
+   Prism's own texts that tell no outcome. When the reason of a denial follows
+   `Tool call has no stored result, it may have run`, that text counts as a
+   result for case 1.
+
+Use each approval id for one request; an answer under an id used twice can count
+for the other request. Store each answer directly behind its own step, before
+the next one.
+
+An assistant reply stored after an approval ends the wait for that call. If the call has no stored result, it is not run; the model reads `Tool call has no stored result, it may have run`, and the conversation goes on. To run the approved call instead, leave the reply out of the messages. A user message after the approval, an assistant message stored before it, and an assistant message that holds nothing but another approval request do not count as a reply.
 
 An approval id may appear in one approval request only, across the whole
 conversation. A call of the resumed step whose request carries an approval id
@@ -147,14 +178,58 @@ is denied as replaced (below).
 A tool result belongs to one call of the step it is recorded after: the call
 with the same call id, tool name and arguments, otherwise one with the same
 call id and tool name, otherwise one with the same call id. So when calls share
-an id each one still gets its own result, and a result recorded after a later
-step answers that later step's call, never an earlier one. Every
-approval-required call ends with exactly one result, and a call that a result
-answers never runs again. Only the newest step can still change. If a later
-assistant message with tool calls follows a step that was waiting for
-approval, the earlier step can no longer be resumed: each of its
-approval-required calls that has no result is denied once with `Tool call was
-not run because a later step replaced it`, whatever was decided for it.
+an id each one can still get its own result, and a result recorded after a later
+step answers that later step's call when it fits it. A result that fits only an
+earlier call is sent beside that call when the conversation shows which call it
+belongs to. When the call was denied and never approved, the result stays
+where you stored it. Every approval-required call gets a result, except in the
+known limit below. A call whose result is stored does not run. Only calls of the
+newest step can still start.
+If a later assistant message with tool calls follows a step that was
+waiting for approval, the earlier step can no longer be resumed: each of its
+approval-required calls that has no result is denied once, whatever was decided
+for it. The text is `Tool call was not run because a later step replaced it` or
+`Tool call has no stored result, it may have run`; it is always the second one
+when the call was approved. If two calls of different steps share an id and the
+first has no result, a result stored later can be read as the answer to the
+second. Store each result directly after its call.
+
+Known limit: where calls of one step share an id, a stored result cannot always
+be matched to its call. A call can then be left without a result or get a second
+one, so that Gemini, Vertex AI, Ollama and OpenAI can get fewer outputs than
+calls, and a provider can refuse such a request. A later approved call can also
+be refused. Give each call of a step an id of its own. Where you cannot, store
+each result directly behind its own step, with the `toolCallId`, the
+`toolCallResultId` and the arguments of its own call.
+
+### Each send runs approved calls
+
+Prism treats an approval response in the messages as authorising its call on
+every send, as long as the messages hold no result for that call.
+
+Store the call's result beside the decision, and keep both.
+
+Before you record a decision, check that the call has no result yet. Once a
+result is stored for it, `No approval response provided` included, a later
+approval changes nothing: the call does not run, and Prism does not tell you
+so. Store everything a reply gives you, tool results included. Without the
+stored result, a later approval still runs the call. Send back the results Prism
+gives you. Prism alone can't know what your application leaves out.
+
+We recommend one request at a time for each conversation, with its results
+stored before the next one starts. Prism does not check this. Requests that
+overlap do not see each other's results: an approved call can run twice, and
+one request can store that nobody decided while the other stores the call's
+result.
+
+Prism checks the messages and the stored provider content of a resume before
+any approved call runs. A resume that this check refuses runs nothing. The same
+holds when your own code resolves the decisions with `CallsTools`: they are
+checked for the request's provider, and a request whose provider cannot be
+determined is refused with [`unresolved_provider`](/advanced/error-handling) before any approved call runs.
+A custom provider owns its stored-content checks.
+
+If your own request class changes what `messages()` returns, an approved call runs only when `messages()` shows the stored call unchanged, its approval request and the approval, all under one approval id. Without the request or the approval, the call is denied with `No approval response provided`. What `messages()` leaves out still counts: a stored denial or a stored result keeps the call from running.
 
 ### Storing approval requests
 

@@ -1,0 +1,6 @@
+{
+    "bodies": [
+        "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"go\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"description\":\"look\",\"parameters\":{\"type\":\"object\",\"properties\":{\"q\":{\"description\":\"q\",\"type\":\"string\"}},\"required\":[\"q\"]}}}],\"stream\":true,\"options\":{\"num_predict\":2048}}",
+        "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"go\"},{\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"name\":\"lookup\",\"arguments\":{\"q\":\"a\"}}}]},{\"role\":\"tool\",\"tool_name\":\"lookup\",\"content\":\"found a\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"description\":\"look\",\"parameters\":{\"type\":\"object\",\"properties\":{\"q\":{\"description\":\"q\",\"type\":\"string\"}},\"required\":[\"q\"]}}}],\"stream\":true,\"options\":{\"num_predict\":2048}}"
+    ]
+}

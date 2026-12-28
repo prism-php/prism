@@ -21,6 +21,7 @@ use Prism\Prism\Schema\NumberSchema;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Support\JsonMap;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\ToolErrorHandler;
 use Prism\Prism\Tools\LaravelMcpTool;
 use Prism\Prism\ValueObjects\ToolError;
@@ -64,8 +65,13 @@ class Tool
         //
     }
 
+    /**
+     * @throws InvalidArgumentException for a name that is empty or made only
+     *                                  of invisible characters: no call could name it
+     */
     public function as(string $name): self
     {
+        self::assertNamed($name);
         $this->name = $name;
 
         return $this;
@@ -405,6 +411,19 @@ class Tool
         return $this->name;
     }
 
+    /**
+     * A tool is offered, and called, by its name, so it must have one. Any
+     * name with a visible character in it is kept exactly as written.
+     *
+     * @throws InvalidArgumentException
+     */
+    public static function assertNamed(string $name): void
+    {
+        if (ToolCallIds::isEmpty($name)) {
+            throw new InvalidArgumentException('A tool needs a name with a visible character in it.');
+        }
+    }
+
     public function description(): string
     {
         return $this->description;
@@ -461,6 +480,10 @@ class Tool
      * match a declared parameter pass through untouched so the existing
      * validation-error handling still reports them.
      *
+     * A handler is called from inside PHP, which converts a value to the
+     * declared type even where that changes it (1.9 to 1, "off" to true).
+     * So a value that no declared type holds as it is fails here instead.
+     *
      * @param  array<int|string, mixed>  $args
      * @return array<int|string, mixed>
      */
@@ -480,17 +503,12 @@ class Tool
         }
 
         foreach ($args as $name => $value) {
+            // A variadic parameter takes every name that no other one has.
             /** @var \ReflectionParameter|null $parameter */
-            $parameter = $parameters->get($name);
+            $parameter = $parameters->get($name) ?? $parameters->first(fn (\ReflectionParameter $one): bool => $one->isVariadic());
             $type = $parameter?->getType();
 
-            $value = $this->decodeJsonArgument((string) $name, $value, $type);
-
-            if ($type instanceof \ReflectionNamedType) {
-                $value = $this->coerceValue($value, $type);
-            }
-
-            $args[$name] = $value;
+            $args[$name] = $this->exactValue((string) $name, $this->decodeJsonArgument((string) $name, $value, $type), $type);
         }
 
         return $args;
@@ -554,6 +572,42 @@ class Tool
         return false;
     }
 
+    /**
+     * The value as one of the declared types holds it, saying the same.
+     *
+     * @throws TypeError when none of them can
+     */
+    protected function exactValue(string $name, mixed $value, ?\ReflectionType $type): mixed
+    {
+        if (! $type instanceof \ReflectionType || ! is_scalar($value)) {
+            return $value;
+        }
+
+        $declared = explode('|', ltrim((string) $type, '?'));
+        $fits = fn (mixed $value): bool => ! is_scalar($value) || array_intersect($declared, ['mixed', 'callable', get_debug_type($value), $value === true ? 'true' : ($value === false ? 'false' : '')]) !== [];
+        $types = [$type];
+
+        if ($type instanceof \ReflectionUnionType) {
+            if ($fits($value)) {
+                return $value;
+            }
+
+            // The order in which PHP tries the types of a union.
+            $types = collect($type->getTypes())->sortBy(fn (\ReflectionType $one): int => ['int' => 0, 'float' => 1, 'string' => 2, 'bool' => 3][(string) $one] ?? 4);
+        }
+
+        foreach ($types as $one) {
+            $held = $one instanceof \ReflectionNamedType ? $this->coerceValue($value, $one) : $value;
+
+            if ($fits($held)) {
+                return $held;
+            }
+        }
+
+        throw new TypeError(sprintf('Argument $%s must be of type %s, %s given', $name, $type, get_debug_type($value)));
+    }
+
+    /** The value in this type where it says the same there, otherwise as it is. */
     protected function coerceValue(mixed $value, \ReflectionNamedType $type): mixed
     {
         $typeName = $type->getName();
@@ -562,26 +616,63 @@ class Tool
             $backingType = (new \ReflectionEnum($typeName))->getBackingType();
 
             $candidate = $backingType instanceof \ReflectionNamedType && $backingType->getName() === 'int'
-                ? (is_numeric($value) ? (int) $value : null)
+                ? self::wholeNumber($value)
                 : (is_string($value) ? $value : null);
 
             return $candidate === null ? $value : ($typeName::tryFrom($candidate) ?? $value);
         }
 
-        if (! is_string($value)) {
+        if (! is_scalar($value)) {
             return $value;
         }
 
+        // As the call writes it: a cast can leave digits of a float out.
+        $text = is_float($value) && (float) (string) $value !== $value ? self::everyDigit($value) : (string) $value;
+
         return match ($typeName) {
-            'int' => is_numeric($value) ? (int) $value : $value,
-            'float' => is_numeric($value) ? (float) $value : $value,
-            'bool' => match (strtolower($value)) {
-                'true', '1' => true,
-                'false', '0' => false,
-                default => $value,
-            },
+            'int' => self::wholeNumber($value) ?? $value,
+            'float' => is_numeric($value) && self::floatHolds($text) ? (float) $value : $value,
+            'string' => is_bool($value) ? $value : $text,
+            'bool' => filter_var($text, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? $value,
             default => $value,
         };
+    }
+
+    /** Whether a float says the same as this number: not endless, not 0 for another number, and every digit of a whole one. */
+    protected static function floatHolds(string $text): bool
+    {
+        $float = (float) $text;
+
+        if ($float === 0.0 || ! is_finite($float)) {
+            return $float === 0.0 && preg_match('/^[^e]*[1-9]/i', $text) !== 1;
+        }
+
+        return preg_match('/^\s*[+-]?0*(\d+)(\.0*)?\s*$/', $text, $whole) !== 1 || sprintf('%.0F', abs($float)) === $whole[1];
+    }
+
+    /** A float with every digit it needs to be read back as the same number. */
+    protected static function everyDigit(float $value): string
+    {
+        return is_finite($value) ? strtoupper((string) json_encode($value, JSON_PRESERVE_ZERO_FRACTION)) : (string) $value;
+    }
+
+    /** The whole number that a number or a text is, or null when it is none that an integer holds. */
+    protected static function wholeNumber(mixed $value): ?int
+    {
+        $text = is_float($value) ? self::everyDigit($value) : $value;
+
+        if (! is_string($text) || ! is_numeric($text)) {
+            return is_int($value) ? $value : null;
+        }
+
+        // Read from the digits: a float in between could be another number.
+        preg_match('/^\s*([+-]?)(\d*)\.?(\d*)(?:e([+-]?\d+))?\s*$/i', $text, $parts);
+        $digits = ltrim($parts[2].$parts[3], '0');
+        $short = rtrim($digits, '0');
+        $zeros = (int) ($parts[4] ?? 0) - strlen($parts[3]) + strlen($digits) - strlen($short);
+        $number = $short === '' ? 0 : ($zeros < 0 || $zeros > 18 ? false : filter_var($parts[1].$short.str_repeat('0', $zeros), FILTER_VALIDATE_INT));
+
+        return is_int($number) ? $number : null;
     }
 
     /**

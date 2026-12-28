@@ -86,6 +86,8 @@ $searchTool = Tool::as('search')
 
 Return a string for a text result, or a `ToolOutput` to include application artifacts alongside the result.
 
+A tool needs a name with at least one visible character. `Tool::as()` and `withTools()` throw an `InvalidArgumentException` for a name that is empty or made only of invisible characters. Any other name is used as you wrote it.
+
 ## Error Handling
 
 By default, a tool's `handle()` method catches failures and returns a `ToolError` with a `message`; it does not propagate the handler exception. Provider tool loops send this failure back to the model. Code that invokes `handle()` directly must distinguish `ToolError` from a successful string or `ToolOutput`.
@@ -100,6 +102,8 @@ $tool = Tool::as('calculate')
 // If AI provides invalid parameters, it receives:
 // "Parameter validation error: Type mismatch. Expected: [a (NumberSchema, required), b (NumberSchema, required)]. Received: {"a":"five","b":10}"
 ```
+
+An argument has to fit the type your handler declares. Numeric text is accepted for `int` and `float` when the type can hold the number, so `"1.9"` and `"abc"` are not accepted for `int`. `true` and `false` are not accepted for `string`, `int` or `float`. For `bool`, `1`, `0`, `"yes"`, `"no"`, `"on"`, `"off"` and an empty text are accepted too. When a value does not fit, the handler does not run and the model reads the validation error. Declare `mixed` to take any value.
 
 Use `failed()` to replace the message sent to the model:
 
@@ -506,6 +510,68 @@ $tool = Tool::make(CurrentWeatherTool::class);
 
 Tools that define a [`shouldRegister`](https://laravel.com/docs/13.x/mcp#conditional-tool-registration) method are honored: when it returns `false`, the tool is excluded by `withTools()` and is never sent to the provider.
 
+## Step Admission
+
+Before any tool call in a step runs, Prism checks the whole step. It refuses a step that contains a call with an empty name, and, on providers that pair a tool result with its call by id, a call with an id another call in the step already uses. An id made only of whitespace, separator or zero-width characters counts as empty. A call that arrives with an empty id gets an id of its own. On the OpenAI Responses API, a call that arrives without a `call_id` is paired by its item id; a call whose `call_id` is empty, or that has neither id, is refused. The refusal is an exception, and none of the step's calls run. Its `code()` is `invalid_tool_call_id` or `duplicate_tool_call_id`; only in a stream of the OpenAI Responses API, a call with an empty `call_id` or with neither id ends the stream with a plain `PrismException` that has no code.
+
+Gemini, Vertex AI and Ollama pair results by tool name, so a repeated id is not refused there: if a reply holds the same call twice, both run. If a tool must not do that, compare the names and arguments of the step's calls in `withStepAdmission()`. Read a call's tool from `$toolCall->name`. `$toolCall->id` is the provider's id or one Prism made, also on these providers.
+
+You can add your own check with `withStepAdmission()`. It is called once for each step the model returns, before any call in that step runs:
+
+```php
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\Text\Request;
+use Prism\Prism\ValueObjects\StepContext;
+use Prism\Prism\ValueObjects\StepRejection;
+use Prism\Prism\ValueObjects\ToolCall;
+
+$response = Prism::text()
+    ->using('anthropic', 'claude-sonnet-5-5')
+    ->withTools([$searchTool, $deleteTool])
+    ->withMaxSteps(5)
+    ->withPrompt('Clean up the old drafts')
+    ->withStepAdmission(function (array $toolCalls, Request $request, StepContext $context): null|string|StepRejection {
+        $names = array_map(fn (ToolCall $call): string => $call->name, $toolCalls);
+
+        if ($context->stepIndex >= 3) {
+            return 'too_many_steps';
+        }
+
+        if (in_array('delete', $names, true)) {
+            return StepRejection::withResults('Deleting is not allowed in this session.');
+        }
+
+        return null;
+    })
+    ->asText();
+```
+
+The hook receives:
+
+- a copy of the step's tool calls, in the order the model made them;
+- the request, for reading: treat it as read-only and use it only to decide;
+- a `StepContext` with `provider`, `model`, `stepIndex` (0 for the first step) and `toolResultPairing`.
+
+What the hook returns decides the step:
+
+| Return value | Result |
+|---|---|
+| `null` | The step runs. |
+| A code such as `'too_many_steps'` | The request stops with a `PrismStepRefused` exception whose `code()` is that code. No call runs. A code is lower-case words joined by underscores, at most 64 characters. |
+| `StepRejection::withResults(?string $text, array $perCall)` | No call runs. Each call gets a result instead, sent back to the model, and the loop continues. A call's result is `$perCall[$callId]`, else `$text`, else `tool_call_refused`. |
+| Anything else | The request stops with `PrismStepRefused` and the code `step_refused`. |
+
+Prism calls this check for each step the model returns. It does not call it again when you resume a stored approval, so an approved call runs without it. A condition that must still hold at that moment belongs in the tool itself.
+
+`withStepAdmission()` is available on text and structured requests, streamed or not.
+
+> [!WARNING]
+> Your check is asked only when Prism's own code runs the tools and has the request at hand. A custom provider or handler that runs tools itself, or that calls `callTools()` or one of its variants without passing the request as the last argument, is not covered: its tools run without your check, and there is no error.
+
+A handler that passes the request is covered. A handler that calls `callTools()` without it still gets the checks for empty ids and for ids repeated within the step, but not the check against ids already used in the conversation.
+
+To find out which key a provider pairs tool results by, call `toolResultPairing()` on a pending request. It returns one of `ToolCallIds::BY_ID`, `ToolCallIds::BY_CALL_ID` (OpenAI Responses) or `ToolCallIds::BY_NAME` (Gemini, Vertex AI, Ollama).
+
 ## Tool Choice Options
 
 You can control how the AI uses tools with the `withToolChoice` method:
@@ -573,6 +639,8 @@ foreach ($response->steps as $step) {
 ```
 
 Text-response `toolCalls` and `toolResults` contain the final step's activity; a normal final answer often has neither. Read earlier calls, results and artifacts from `steps`. Structured responses aggregate those fields across steps.
+
+Some servers end a reply that asks for a tool with the finish reason `stop`. On Azure, DeepSeek, Groq, Mistral, OpenAI Chat Completions, OpenRouter, Qwen, Requesty, xAI and Z, Prism handles such a reply like one that ends with `tool_calls`: the tool runs, or waits for approval, and the step reports `FinishReason::ToolCalls`. Do not run the calls in `$step->toolCalls` yourself; the step's `toolResults` hold the result of each call that ran. A reply that ends for another reason, such as the token limit, runs no tool.
 
 For raw tool arguments, `arguments()` returns an associative PHP array. Use `argumentsAsObject()` when serializing an argument object, especially an empty object or nested numeric property names; `argumentsAsJson()` encodes that object as JSON.
 

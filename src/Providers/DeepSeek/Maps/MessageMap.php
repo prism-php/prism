@@ -7,6 +7,8 @@ namespace Prism\Prism\Providers\DeepSeek\Maps;
 use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\MessageFields;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -20,12 +22,6 @@ class MessageMap
 
     /** @var array<int, mixed> */
     protected array $mappedMessages = [];
-
-    /**
-     * Additional content sent back on an assistant turn: the reasoning DeepSeek
-     * returned, and the prefix flag of a prefix completion.
-     */
-    public const REPLAYED_ADDITIONAL_CONTENT = ['reasoning_content', 'prefix'];
 
     /**
      * @param  array<int, Message>  $messages
@@ -78,7 +74,7 @@ class MessageMap
         foreach ($message->toolResults as $toolResult) {
             $this->mappedMessages[] = [
                 'role' => 'tool',
-                'tool_call_id' => $toolResult->toolCallId,
+                'tool_call_id' => ToolCallIds::sent($toolResult->toolCallId),
                 'content' => $toolResult->result,
             ];
         }
@@ -100,7 +96,7 @@ class MessageMap
     protected function mapAssistantMessage(AssistantMessage $message): void
     {
         $toolCalls = array_map(fn (ToolCall $toolCall): array => [
-            'id' => $toolCall->id,
+            'id' => ToolCallIds::sent($toolCall->id),
             'type' => 'function',
             'function' => [
                 'name' => $toolCall->name,
@@ -108,14 +104,14 @@ class MessageMap
             ],
         ], $message->toolCalls);
 
-        // Only the fields DeepSeek reads back on an assistant turn. Stored
-        // content merged over the message could rewrite its role, its content
-        // or its tool calls, none of which any check here would have seen.
-        $this->mappedMessages[] = self::withoutEmptyValues([
+        $mapped = [
             'role' => 'assistant',
             'content' => $message->content,
             'tool_calls' => $toolCalls,
-            ...array_intersect_key($message->additionalContent, array_flip(self::REPLAYED_ADDITIONAL_CONTENT)),
-        ]);
+        ];
+
+        // The message's own content goes with it, but never as a field the
+        // mapping writes, in any spelling.
+        $this->mappedMessages[] = self::withoutEmptyValues(array_merge($mapped, MessageFields::without($message->additionalContent, array_keys($mapped))));
     }
 }

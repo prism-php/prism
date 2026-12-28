@@ -139,8 +139,9 @@ it('maps tool result messages correctly', function (): void {
     );
     $toolResultMessage = new ToolResultMessage([$toolResult]);
 
-    $messageMap = new MessageMap([$toolResultMessage]);
-    $result = $messageMap->map();
+    // A result is sent under its tool name, after the call it answers.
+    $messageMap = new MessageMap([new AssistantMessage('', [new ToolCall('tool-1', 'test-tool', ['query' => 'test'])]), $toolResultMessage]);
+    $result = array_slice($messageMap->map(), 1);
 
     expect($result)->toBe([
         [
@@ -160,8 +161,8 @@ it('maps tool result messages with non-string results correctly', function (): v
     );
     $toolResultMessage = new ToolResultMessage([$toolResult]);
 
-    $messageMap = new MessageMap([$toolResultMessage]);
-    $result = $messageMap->map();
+    $messageMap = new MessageMap([new AssistantMessage('', [new ToolCall('tool-1', 'test-tool', ['query' => 'test'])]), $toolResultMessage]);
+    $result = array_slice($messageMap->map(), 1);
 
     expect($result)->toBe([
         [
@@ -222,12 +223,13 @@ describe('content that is exactly "0"', function (): void {
 
     it('keeps a numeric tool result of 0', function (): void {
         $messageMap = new MessageMap([
+            new AssistantMessage('', [new ToolCall('tool-1', 'count', [])]),
             new ToolResultMessage([
                 new ToolResult(toolCallId: 'tool-1', toolName: 'count', args: [], result: 0),
             ]),
         ]);
 
-        expect($messageMap->map())->toBe([[
+        expect(array_slice($messageMap->map(), 1))->toBe([[
             'role' => 'tool',
             'tool_name' => 'count',
             'content' => '0',

@@ -16,6 +16,7 @@ use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\ProviderKey;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 use SensitiveParameter;
@@ -38,6 +39,8 @@ class Perplexity extends Provider
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        $this->markRequestFormat($request);
+
         $textHandler = new Text($this->requestClient($request, stream: false));
 
         return $textHandler->handle($request);
@@ -46,6 +49,8 @@ class Perplexity extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        $this->markRequestFormat($request);
+
         $textHandler = new Structured($this->requestClient($request, stream: false));
 
         return $textHandler->handle($request);
@@ -54,6 +59,8 @@ class Perplexity extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        $this->markRequestFormat($request);
+
         $handler = new Stream($this->requestClient($request, stream: true));
 
         return $handler->handle($request);
@@ -102,7 +109,7 @@ class Perplexity extends Provider
         $url = $baseUrl ?? $this->url;
 
         return $this->baseClient()
-            ->when($this->apiKey, fn ($client) => $client->withToken($this->apiKey))
+            ->when((bool) $this->apiKey, fn ($client) => $client->withToken(ProviderKey::clean($this->apiKey)))
             ->when(
                 $this->shouldSendIntegrationHeader($url, $options),
                 fn ($client) => $client->withHeaders(['X-Pplx-Integration' => 'prism'])

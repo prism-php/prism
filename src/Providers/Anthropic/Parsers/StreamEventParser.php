@@ -65,7 +65,7 @@ class StreamEventParser
     {
         $jsonData = trim(substr($line, strlen('data:')));
 
-        if ($jsonData === '' || $jsonData === '0' || str_contains($jsonData, 'DONE')) {
+        if (in_array($jsonData, ['', '0', '[DONE]', 'DONE'], true)) {
             return null;
         }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Providers\OpenAI;
 
+use Prism\Prism\Exceptions\PrismDuplicateToolCallId;
 use Prism\Prism\Providers\OpenAI\Maps\MessageMap;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -336,7 +337,9 @@ it('maps tool result messages', function (): void {
                 ),
             ]),
         ],
-        systemPrompts: []
+        systemPrompts: [],
+        // A lone result continues a stored response (`previous_response_id`).
+        continuesStoredResponse: true,
     );
 
     expect($messageMap())->toBe([[
@@ -344,6 +347,30 @@ it('maps tool result messages', function (): void {
         'call_id' => 'call_1234',
         'output' => '[search results]',
     ]]);
+});
+
+it('maps two outputs of one call when an assistant message stands between them', function (string $text): void {
+    $items = (new MessageMap([
+        new AssistantMessage('', [new ToolCall('fc_1', 'search', ['q' => 'a'], 'call_1')]),
+        new ToolResultMessage([new ToolResult('fc_1', 'search', ['q' => 'a'], 'ONE', 'call_1')]),
+        new AssistantMessage($text),
+        new ToolResultMessage([new ToolResult('fc_1', 'search', ['q' => 'a'], 'TWO', 'call_1')]),
+    ], []))();
+
+    expect(array_column($items, 'output'))->toBe(['ONE', 'TWO']);
+})->with(['a reply' => ['WAIT'], 'a message that sends no item' => ['']]);
+
+it('refuses outputs and calls under one call id that cannot be told apart', function (array $messages): void {
+    expect(fn (): array => (new MessageMap($messages, []))())->toThrow(PrismDuplicateToolCallId::class);
+})->with(function (): array {
+    $call = fn (string $q): AssistantMessage => new AssistantMessage('', [new ToolCall('fc_1', 'search', ['q' => $q], 'call_1')]);
+    $result = fn (string $q, string $text): ToolResultMessage => new ToolResultMessage([new ToolResult('fc_1', 'search', ['q' => $q], $text, 'call_1')]);
+
+    return [
+        'two outputs' => [[$call('a'), $result('a', 'ONE'), $result('a', 'TWO')]],
+        'two outputs, a question between them' => [[$call('a'), $result('a', 'ONE'), new UserMessage('WAIT'), $result('a', 'TWO')]],
+        'the call id again before its call has an output' => [[$call('a'), new AssistantMessage('WAIT'), $call('b'), $result('b', 'TWO')]],
+    ];
 });
 
 it('maps system prompt', function (): void {
@@ -476,7 +503,8 @@ describe('content that is exactly "0"', function (): void {
                     new ToolResult('tool_1234', 'count', [], '0', 'call_1234'),
                 ]),
             ],
-            systemPrompts: []
+            systemPrompts: [],
+            continuesStoredResponse: true,
         );
 
         expect($messageMap())->toBe([[

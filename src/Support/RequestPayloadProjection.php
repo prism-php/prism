@@ -47,6 +47,7 @@ class RequestPayloadProjection
 
         $results = [];
         $decisions = [];
+        $deniesAll = false;
         foreach (array_slice($messages, $assistantIndex + 1) as $message) {
             if ($message instanceof ToolResultMessage) {
                 foreach ($message->toolResults as $result) {
@@ -54,6 +55,7 @@ class RequestPayloadProjection
                 }
                 foreach ($message->toolApprovalResponses as $decision) {
                     $decisions[$decision->approvalId] = true;
+                    $deniesAll = $deniesAll || EmptyApprovalId::deniesAll($decision);
                 }
             }
         }
@@ -66,7 +68,8 @@ class RequestPayloadProjection
                 continue;
             }
             if (($tools[$call->name] ?? null)?->hasApprovalConfigured() === true
-                || isset($decisions[$approvalIds[$call->id] ?? ''])) {
+                || isset($decisions[$approvalIds[$call->id] ?? ''])
+                || ($deniesAll && isset($approvalIds[$call->id]))) {
                 throw new PrismUnprojectableRequestException;
             }
         }

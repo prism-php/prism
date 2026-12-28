@@ -1,0 +1,6296 @@
+[
+ {
+  "name": "pieces-then-missing",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "pieces-then-null",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": null
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": null
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": null
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "pieces-then-empty-text",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": ""
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": ""
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "pieces-then-missing-no-arguments-done",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "pieces-then-null-no-arguments-done",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": null
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": null
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "pieces-then-empty-text-no-arguments-done",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": ""
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "pieces-then-same-bytes",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "pieces-then-other-spacing",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{ \"to\": \"Ann\" }"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{ \"to\": \"Ann\" }"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{ \"to\": \"Ann\" }"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "pieces-then-another-value",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "pieces-then-empty-object",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "pieces-then-unreadable",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "whole-form-only",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "two-whole-forms-that-differ",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "only-arguments-done-differs",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "only-the-finished-item-differs",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "only-the-completed-response-differs",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "unreadable-pieces-then-same-bytes",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":",
+     "value": null,
+     "unreadable": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "finished-by-arguments-done-alone",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "finished-by-the-finished-item-alone",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "finished-by-the-completed-response-alone",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "never-opened-only-in-the-completed-response",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "the-same-call-in-the-finished-item-and-the-completed-response",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "opened-with-pieces-never-finished",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "opened-without-pieces-never-finished",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "finished-by-arguments-done-without-arguments",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "no-arguments-anywhere",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": ""
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "",
+     "value": {}
+    }
+   ]
+  }
+ },
+ {
+  "name": "one-finished-call-beside-one-never-finished",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "never-finished-in-an-incomplete-response",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.incomplete",
+    "response": {
+     "id": "resp_1",
+     "status": "incomplete",
+     "output": [],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     },
+     "incomplete_details": {
+      "reason": "max_output_tokens"
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": []
+  }
+ },
+ {
+  "name": "never-finished-in-a-failed-response",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.failed",
+    "response": {
+     "id": "resp_1",
+     "status": "failed",
+     "output": [],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     },
+     "error": {
+      "code": "server_error",
+      "message": "m"
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "server_error"
+  }
+ },
+ {
+  "name": "never-finished-in-a-cancelled-response",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.cancelled",
+    "response": {
+     "id": "resp_1",
+     "status": "cancelled",
+     "output": [],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "incomplete_stream"
+  }
+ },
+ {
+  "name": "same-call-id-under-another-item-id-same-arguments",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_x",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "same-call-id-under-another-item-id-other-arguments",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_x",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "two-items-with-one-call-id-in-the-completed-response",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_x",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "duplicate_tool_call_id"
+  }
+ },
+ {
+  "name": "unknown-item-id-confirmed-by-the-finished-item",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "unknown-item-id-with-the-calls-own-call-id",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "call_id": "call_a",
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "call_id": "call_a",
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "unknown-item-id-with-nothing-to-confirm-it",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "unknown-item-id-and-another-value-in-the-finished-item",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "another-call-id-at-the-index",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "call_id": "call_x",
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "call_id": "call_x",
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "item-id-of-a-message-at-the-calls-index",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 1,
+    "item": {
+     "type": "message",
+     "id": "msg_1",
+     "role": "assistant",
+     "status": "completed",
+     "content": [
+      {
+       "type": "output_text",
+       "text": "x",
+       "annotations": []
+      }
+     ]
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "msg_1",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "msg_1",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "message",
+       "id": "msg_1",
+       "role": "assistant",
+       "status": "completed",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "x",
+         "annotations": []
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "unknown-item-id-at-an-index-of-two-calls",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_b",
+       "call_id": "call_b",
+       "name": "mail",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "unknown-item-id-without-an-index",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_x",
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "anothers-pieces-at-the-index-of-the-only-finished-call",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_b",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_b",
+    "output_index": 0,
+    "delta": "\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "item-id-and-index-name-different-calls",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_b",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_b",
+    "output_index": 0,
+    "delta": "\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_b",
+       "call_id": "call_b",
+       "name": "mail",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "one-items-pieces-at-two-indexes",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_b",
+    "output_index": 0,
+    "delta": "{\"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_b",
+    "output_index": 1,
+    "delta": "{\"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "completed"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_b",
+       "call_id": "call_b",
+       "name": "mail",
+       "status": "completed"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "a-second-item-opened-at-the-index-and-never-finished",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "two-calls-at-one-index-pieces-with-item-ids",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_b",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_b",
+    "output_index": 0,
+    "delta": "\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_b",
+       "call_id": "call_b",
+       "name": "mail",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "pay",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    },
+    {
+     "call_id": "call_b",
+     "item_id": "fc_b",
+     "name": "mail",
+     "text": "{\"to\":\"Bob\"}",
+     "value": {
+      "to": "Bob"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "two-calls-at-one-index-pieces-without-item-ids",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_b",
+       "call_id": "call_b",
+       "name": "mail",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "pieces-without-an-item-id-at-the-calls-index",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "pieces-without-an-index",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "opened-with-missing-then-pieces",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "opened-with-null-then-pieces",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": null
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "opened-with-empty-object-then-pieces",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": "{}"
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "opened-with-empty-object-then-a-whole-form",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": "{}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "opened-with-empty-object-and-nothing-later",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": "{}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{}",
+     "value": {}
+    }
+   ]
+  }
+ },
+ {
+  "name": "opened-with-arguments-and-nothing-later",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "opened-with-arguments-then-the-same-in-pieces",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "opened-with-arguments-then-others-in-pieces",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "opened-with-arguments-then-another-whole-form",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "a-key-named-twice",
+  "ways": [
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\",\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\",\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\",\"to\":\"Bob\"}",
+     "value": {
+      "to": "Bob"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "a-very-large-integer",
+  "ways": [
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\",\"n\":12345678901234567891}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\",\"n\":12345678901234567891}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\",\"n\":12345678901234567891}",
+     "value": {
+      "to": "Ann",
+      "n": 12345678901234567891
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "finished-item-names-another-tool",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{other}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{other}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "completed-response-names-another-tool",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{other}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "finished-item-has-another-call-id",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_b",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_b",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "completed-response-has-another-call-id",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_b",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "same-call-id-under-another-item-id-and-another-name",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_x",
+       "call_id": "call_a",
+       "name": "{other}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "known-item-id-at-an-index-of-no-call",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 7,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 7,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "two-items-at-two-indexes-with-one-item-id",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_b",
+       "name": "mail",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "duplicate_tool_call_id"
+  }
+ },
+ {
+  "name": "completed-event-without-a-status",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "completed-event-with-status-incomplete",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "incomplete",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [],
+   "ends": "not ruled"
+  }
+ },
+ {
+  "name": "completed-event-with-status-failed",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "failed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [],
+   "ends": "not ruled"
+  }
+ },
+ {
+  "name": "completed-event-with-status-cancelled",
+  "ways": [
+   "runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "cancelled",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [],
+   "ends": "not ruled"
+  }
+ },
+ {
+  "name": "incomplete-event-with-status-completed",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.incomplete",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     },
+     "incomplete_details": {
+      "reason": "max_output_tokens"
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [],
+   "ends": "not ruled"
+  }
+ },
+ {
+  "name": "a-key-named-twice-in-pieces-then-the-same-bytes",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\",\"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\",\"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\",\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\",\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "{tool}",
+     "text": "{\"to\":\"Ann\",\"to\":\"Bob\"}",
+     "value": {
+      "to": "Bob"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "a-key-named-twice-in-pieces-then-other-spacing",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\",\"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Ann\", \"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\", \"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\", \"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "a-key-named-twice-in-pieces-then-its-last-value-alone",
+  "ways": [
+   "runs",
+   "asks"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "{\"to\":"
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "delta": "\"Ann\",\"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "item_id": "fc_a",
+    "output_index": 0,
+    "arguments": "{\"to\":\"Bob\"}"
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "{tool}",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "{tool}",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "fails": "stream_decode_error"
+  }
+ },
+ {
+  "name": "two-calls-finished-in-the-other-order",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "completed",
+     "arguments": "{\"to\":\"Ann\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_b",
+       "call_id": "call_b",
+       "name": "mail",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_b",
+     "item_id": "fc_b",
+     "name": "mail",
+     "text": "{\"to\":\"Bob\"}",
+     "value": {
+      "to": "Bob"
+     }
+    },
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "pay",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "finished-then-opened-then-completed-only",
+  "ways": [
+   "pay asks, mail runs"
+  ],
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "m",
+     "status": "in_progress"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_a",
+     "call_id": "call_a",
+     "name": "pay",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "in_progress",
+     "arguments": ""
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 1,
+    "item": {
+     "type": "function_call",
+     "id": "fc_b",
+     "call_id": "call_b",
+     "name": "mail",
+     "status": "completed",
+     "arguments": "{\"to\":\"Bob\"}"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed",
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_c",
+       "call_id": "call_c",
+       "name": "mail",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "call_a",
+       "name": "pay",
+       "status": "completed",
+       "arguments": "{\"to\":\"Ann\"}"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_b",
+       "call_id": "call_b",
+       "name": "mail",
+       "status": "completed",
+       "arguments": "{\"to\":\"Bob\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "expected": {
+   "calls": [
+    {
+     "call_id": "call_b",
+     "item_id": "fc_b",
+     "name": "mail",
+     "text": "{\"to\":\"Bob\"}",
+     "value": {
+      "to": "Bob"
+     }
+    },
+    {
+     "call_id": "call_a",
+     "item_id": "fc_a",
+     "name": "pay",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    },
+    {
+     "call_id": "call_c",
+     "item_id": "fc_c",
+     "name": "mail",
+     "text": "{\"to\":\"Ann\"}",
+     "value": {
+      "to": "Ann"
+     }
+    }
+   ]
+  }
+ }
+]

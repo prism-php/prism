@@ -10,6 +10,7 @@ use Prism\Prism\Enums\StructuredMode;
 use Prism\Prism\Providers\OpenAI\Support\StructuredModeResolver;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\RequestPayloadProjection;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\ProviderTool;
@@ -57,6 +58,31 @@ class RequestPayloadMap
         throw new InvalidArgumentException('Mode must match the request type');
     }
 
+    /**
+     * Whether the request continues a stored response: only a non-empty
+     * previous_response_id does.
+     */
+    public static function continuesStoredResponse(TextRequest|StructuredRequest $request): bool
+    {
+        $previous = $request->providerOptions('previous_response_id');
+
+        return is_string($previous) && ! ToolCallIds::isEmpty($previous);
+    }
+
+    /**
+     * Marks the request as sent in the Responses format, so its messages are
+     * checked by the id that format sends.
+     *
+     * @template T of TextRequest|StructuredRequest
+     *
+     * @param  T  $request
+     * @return T
+     */
+    public static function inResponsesFormat(TextRequest|StructuredRequest $request): TextRequest|StructuredRequest
+    {
+        return $request->pairsToolResultsBy(ToolCallIds::pairingFor(MessageMap::class), self::continuesStoredResponse($request));
+    }
+
     public static function structuredMode(StructuredRequest $request): StructuredMode
     {
         return $request->mode() === StructuredMode::Auto
@@ -72,7 +98,7 @@ class RequestPayloadMap
     {
         return array_merge([
             'model' => $request->model(),
-            'input' => (new MessageMap($request->messages(), $request->systemPrompts()))(),
+            'input' => (new MessageMap(self::inResponsesFormat($request)->messages(), $request->systemPrompts(), self::continuesStoredResponse($request), $request->everyResultPairs()))(),
             'max_output_tokens' => $request->maxTokens(),
         ], Arr::whereNotNull([
             'temperature' => $request->temperature(),
@@ -111,7 +137,7 @@ class RequestPayloadMap
     {
         return array_merge([
             'model' => $request->model(),
-            'input' => (new MessageMap($request->messages(), $request->systemPrompts()))(),
+            'input' => (new MessageMap(self::inResponsesFormat($request)->messages(), $request->systemPrompts(), self::continuesStoredResponse($request), $request->everyResultPairs()))(),
         ], Arr::whereNotNull([
             'max_output_tokens' => $request->maxTokens(),
             'temperature' => $request->temperature(),

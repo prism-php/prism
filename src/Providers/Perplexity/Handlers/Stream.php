@@ -242,7 +242,7 @@ class Stream
             return null;
         }
 
-        $line = trim(substr($line, strlen('data: ')));
+        $line = trim(substr($line, strlen('data:')));
 
         if ($line === '' || $line === '[DONE]') {
             return null;

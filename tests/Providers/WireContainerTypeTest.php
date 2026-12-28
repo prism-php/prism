@@ -47,8 +47,8 @@ it('sends an empty tool call argument set as an object, through the transport', 
         ->using(Provider::OpenAI, 'gpt-4o')
         ->withMessages([
             new UserMessage('What time is it?'),
-            new AssistantMessage('', [new ToolCall('call_1', 'now', [])]),
-            new ToolResultMessage([new ToolResult('call_1', 'now', [], 'noon')]),
+            new AssistantMessage('', [new ToolCall('call_1', 'now', [], 'call_1')]),
+            new ToolResultMessage([new ToolResult('call_1', 'now', [], 'noon', 'call_1')]),
         ])
         ->asText();
 
@@ -66,9 +66,9 @@ it('keeps a nested empty object nested and empty, rather than turning it into a 
         ->withMessages([
             new UserMessage('Search'),
             new AssistantMessage('', [
-                new ToolCall('call_1', 'search', '{"filter":{},"tags":[],"deep":{"a":{"b":{}}}}'),
+                new ToolCall('call_1', 'search', '{"filter":{},"tags":[],"deep":{"a":{"b":{}}}}', 'call_1'),
             ]),
-            new ToolResultMessage([new ToolResult('call_1', 'search', [], 'ok')]),
+            new ToolResultMessage([new ToolResult('call_1', 'search', [], 'ok', 'call_1')]),
         ])
         ->asText();
 

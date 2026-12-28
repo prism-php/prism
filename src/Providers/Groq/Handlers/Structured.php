@@ -80,7 +80,7 @@ class Structured
                 model: data_get($data, 'model'),
                 rateLimits: $this->processRateLimits($clientResponse),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [],
             raw: $data,

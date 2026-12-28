@@ -7,8 +7,8 @@ namespace Prism\Prism\Providers\Requesty\Handlers;
 use Generator;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
-use Illuminate\Support\Str;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
@@ -17,6 +17,7 @@ use Prism\Prism\Providers\Requesty\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Requesty\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\Requesty\Maps\MessageMap;
 use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
@@ -32,6 +33,8 @@ use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -45,6 +48,7 @@ class Stream
     use BuildsRequestOptions;
     use CallsTools;
     use MapsFinishReason;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
     use ValidatesResponses;
 
@@ -82,6 +86,9 @@ class Stream
 
         $text = '';
         $toolCalls = [];
+        $failed = false;
+        $lateUsage = null;
+        $thinkingOpen = false;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
             $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
@@ -112,6 +119,22 @@ class Stream
                 );
             }
 
+            // An error ends the reply: of what comes after it, only usage counts.
+            if ($failed) {
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
+
+                continue;
+            }
+
+            if (($error = $this->streamErrorEvent($data['error'] ?? null)) instanceof ErrorEvent) {
+                yield $error;
+
+                $failed = true;
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
+
+                continue;
+            }
+
             if ($this->hasToolCalls($data)) {
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
 
@@ -140,7 +163,10 @@ class Stream
                     return;
                 }
 
-                continue;
+                // With `stop` the rest of the chunk is read before the calls.
+                if (! ToolCallPieces::endWith($this->mapFinishReason($data), $toolCalls)) {
+                    continue;
+                }
             }
 
             $finishReasonValue = data_get($data, 'choices.0.finish_reason');
@@ -193,7 +219,11 @@ class Stream
                         reasoningId: $this->state->reasoningId()
                     );
 
-                    continue;
+                    $thinkingOpen = true;
+
+                    if (! ToolCallPieces::endWith($this->mapFinishReason($data), $toolCalls)) {
+                        continue;
+                    }
                 }
             }
 
@@ -241,6 +271,7 @@ class Stream
                     );
                 }
 
+                $thinkingOpen = false;
                 $this->state->withFinishReason($finishReason);
             }
 
@@ -250,6 +281,24 @@ class Stream
             if ($usage instanceof Usage) {
                 $this->state->addUsage($usage);
             }
+
+            if (ToolCallPieces::endWith($this->mapFinishReason($data), $toolCalls)) {
+                yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+
+                return;
+            }
+        }
+
+        $failed = $failed || (yield from $this->otherChoicesOnly('Requesty')) instanceof FinishReason;
+
+        if ($failed) {
+            yield from $this->completeFailedBlocks($this->state, $thinkingOpen);
+
+            if ($lateUsage instanceof Usage) {
+                $this->state->addUsage($lateUsage);
+            }
+
+            $this->state->withFinishReason(FinishReason::Error);
         }
 
         $this->state->markStepFinished();
@@ -257,6 +306,7 @@ class Stream
             id: EventID::generate(),
             timestamp: time(),
             usage: $this->state->takeStepUsage(),
+            finishReason: $failed ? FinishReason::Error : null,
         );
 
         yield $this->emitStreamEndEvent();
@@ -283,14 +333,14 @@ class Stream
             return null;
         }
 
-        $line = trim(substr($line, strlen('data: ')));
+        $line = trim(substr($line, strlen('data:')));
 
-        if (Str::contains($line, '[DONE]')) {
+        if ($line === '[DONE]') {
             return null;
         }
 
         try {
-            return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            return $this->firstChoice(json_decode($line, true, flags: JSON_THROW_ON_ERROR), 'Requesty');
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('Requesty', $e))->withStreamFailureUsage($this->streamFailureUsage());
         }
@@ -314,7 +364,7 @@ class Stream
         $deltaToolCalls = data_get($data, 'choices.0.delta.tool_calls', []);
 
         foreach ($deltaToolCalls as $deltaToolCall) {
-            $index = $deltaToolCall['index'];
+            $index = ToolCallPieces::place($toolCalls, $deltaToolCall, 'Requesty', nested: true);
 
             $toolCalls[$index]['id'] = ToolCallId::remember($toolCalls[$index]['id'] ?? null, data_get($deltaToolCall, 'id'));
 
@@ -322,18 +372,11 @@ class Stream
                 $toolCalls[$index]['type'] = $deltaToolCall['type'];
             }
 
-            if (isset($deltaToolCall['function'])) {
-                if (isset($deltaToolCall['function']['name'])) {
-                    $toolCalls[$index]['function']['name'] = $deltaToolCall['function']['name'];
-                }
-
-                if (isset($deltaToolCall['function']['arguments'])) {
-                    $toolCalls[$index]['function']['arguments'] = ToolCall::appendArgumentFragment(
-                        $toolCalls[$index]['function']['arguments'] ?? '',
-                        $deltaToolCall['function']['arguments'],
-                    );
-                }
+            if ($name = data_get($deltaToolCall, 'function.name')) {
+                $toolCalls[$index]['function']['name'] = $name;
             }
+
+            $toolCalls[$index]['function']['arguments'] = ToolCall::appendArgumentFragment($toolCalls[$index]['function']['arguments'] ?? '', data_get($deltaToolCall, 'function.arguments'));
         }
 
         return $toolCalls;
@@ -360,7 +403,7 @@ class Stream
      */
     protected function extractContentDelta(array $data): string
     {
-        return data_get($data, 'choices.0.delta.content', '');
+        return data_get($data, 'choices.0.delta.content') ?? '';
     }
 
     /**
@@ -387,7 +430,7 @@ class Stream
         array $toolCalls,
         int $depth
     ): Generator {
-        $mappedToolCalls = $this->mapToolCalls($toolCalls);
+        $mappedToolCalls = ToolCallIds::receivedOnChat($this->mapToolCalls($toolCalls), $request->messages());
 
         foreach ($mappedToolCalls as $toolCall) {
             yield new ToolCallEvent(
@@ -400,7 +443,7 @@ class Stream
 
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream
@@ -453,8 +496,8 @@ class Stream
                 }
 
                 return new ToolCall(
-                    ToolCallId::resolve(data_get($toolCall, 'id'), 'requesty'),
-                    data_get($toolCall, 'function.name'),
+                    ToolCallIds::receivedId(data_get($toolCall, 'id')),
+                    ToolCallIds::receivedName(data_get($toolCall, 'function.name')),
                     $arguments,
                 );
             })

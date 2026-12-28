@@ -14,6 +14,7 @@ use Prism\Prism\Embeddings\Response as EmbeddingResponse;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismProviderOverloadedException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
+use Prism\Prism\Providers\Gemini\Maps\MessageMap as GeminiMessageMap;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Providers\Vertex\Handlers\Embeddings;
 use Prism\Prism\Providers\Vertex\Handlers\Stream;
@@ -22,6 +23,8 @@ use Prism\Prism\Providers\Vertex\Handlers\Text;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 
@@ -65,9 +68,21 @@ class Vertex extends Provider
         }
     }
 
+    /**
+     * @internal Tells the request which key its wire format pairs a tool
+     * result by.
+     */
+    #[\Override]
+    public function markRequestFormat(TextRequest|StructuredRequest $request): void
+    {
+        $request->pairsToolResultsBy(ToolCallIds::pairingFor(GeminiMessageMap::class));
+    }
+
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        $this->markRequestFormat($request);
+
         [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
 
         $handler = new Text(
@@ -83,6 +98,8 @@ class Vertex extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        $this->markRequestFormat($request);
+
         [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
 
         $handler = new Structured(
@@ -109,6 +126,8 @@ class Vertex extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        $this->markRequestFormat($request);
+
         [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
 
         $handler = new Stream(
@@ -282,7 +301,7 @@ class Vertex extends Provider
         $this->mintedTokenDigest = null;
 
         if ($this->accessToken !== null && $this->accessToken !== '') {
-            return $this->accessToken;
+            return ProviderKey::clean($this->accessToken, 'access_token');
         }
 
         if ($this->credentialsPath !== null && $this->credentialsPath !== '') {

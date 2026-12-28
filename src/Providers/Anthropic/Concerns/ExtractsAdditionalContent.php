@@ -8,6 +8,7 @@ use Illuminate\Support\Arr;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\ToolCall;
 
 trait ExtractsAdditionalContent
@@ -116,7 +117,7 @@ trait ExtractsAdditionalContent
             if (data_get($content, 'type') === 'tool_use') {
                 $toolCalls[] = new ToolCall(
                     id: data_get($content, 'id'),
-                    name: data_get($content, 'name'),
+                    name: ToolCallIds::receivedName(data_get($content, 'name')),
                     arguments: data_get($content, 'input')
                 );
             }

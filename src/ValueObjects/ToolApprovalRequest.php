@@ -36,16 +36,18 @@ readonly class ToolApprovalRequest implements Arrayable
 
     /**
      * Read a stored request back. A marker other than a known integer is read
-     * as no marker.
+     * as no marker. An approval id stored as a number is read as its text
+     * (7.0 as "7"), so that an answer to it still names the question.
      *
      * @param  array<array-key, mixed>  $data
      */
     public static function fromArray(array $data): self
     {
         $format = $data['arguments_format'] ?? null;
+        $approvalId = $data['approval_id'] ?? null;
 
         return new self(
-            approvalId: is_string($data['approval_id'] ?? null) ? $data['approval_id'] : '',
+            approvalId: is_string($approvalId) || is_int($approvalId) || is_float($approvalId) ? (string) $approvalId : '',
             toolCallId: is_string($data['tool_call_id'] ?? null) ? $data['tool_call_id'] : '',
             argumentsFormat: $format === self::ARGUMENTS_AS_SENT ? $format : null,
         );

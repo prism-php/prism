@@ -13,6 +13,7 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\ProviderKey;
 
 class VoyageAI extends Provider
 {
@@ -63,7 +64,7 @@ class VoyageAI extends Provider
     protected function client(array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
     {
         return $this->baseClient()
-            ->when($this->apiKey, fn ($client) => $client->withToken($this->apiKey))
+            ->when((bool) $this->apiKey, fn ($client) => $client->withToken(ProviderKey::clean($this->apiKey)))
             ->withOptions($options)
             ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($baseUrl ?? $this->baseUrl);

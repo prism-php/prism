@@ -8,6 +8,7 @@ use Illuminate\Http\Client\RequestException;
 use Prism\Prism\Concerns\ConfiguresClient;
 use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Support\ConnectionErrors;
 
 class PendingRequest
 {
@@ -23,7 +24,7 @@ class PendingRequest
         $request = $this->toCreateRequest($items, $inputFileId);
 
         try {
-            return $this->provider->batch($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->batch($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }
@@ -34,7 +35,7 @@ class PendingRequest
         $request = $this->toRetrieveRequest($batchId);
 
         try {
-            return $this->provider->retrieveBatch($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->retrieveBatch($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }
@@ -45,7 +46,7 @@ class PendingRequest
         $request = $this->toListRequest($limit, $afterId, $beforeId);
 
         try {
-            return $this->provider->listBatches($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchListResult => $this->provider->listBatches($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }
@@ -59,7 +60,7 @@ class PendingRequest
         $request = $this->toGetResultsRequest($batchId);
 
         try {
-            return $this->provider->getBatchResults($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): array => $this->provider->getBatchResults($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }
@@ -70,7 +71,7 @@ class PendingRequest
         $request = $this->toCancelRequest($batchId);
 
         try {
-            return $this->provider->cancelBatch($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->cancelBatch($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }

@@ -26,6 +26,7 @@ const REDIRECT_TEST_KEY = 'sk-test-redirect';
 beforeEach(function (): void {
     $this->servers = LoopbackRedirectServers::start();
     $this->servers->reset();
+    Http::allowStrayRequests([...$this::LOOPBACK_URLS, 'http://127.0.0.2:*']);
 
     // Nothing in this file may leave the machine.
     Http::globalMiddleware(fn (callable $handler): callable => function (RequestInterface $request, array $options) use ($handler) {

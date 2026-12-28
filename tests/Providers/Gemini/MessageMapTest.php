@@ -212,8 +212,10 @@ it('maps assistant message with tool calls with reasoning id', function (): void
 });
 
 it('maps tool result messages', function (): void {
+    // A result is sent under its tool name, after the call it answers.
     $messageMap = new MessageMap(
         messages: [
+            new AssistantMessage('', [new ToolCall('tool_1234', 'search', ['query' => 'Laravel collection methods'])]),
             new ToolResultMessage([
                 new ToolResult(
                     'tool_1234',
@@ -228,21 +230,19 @@ it('maps tool result messages', function (): void {
         systemPrompts: []
     );
 
-    expect($messageMap())->toBe([
-        'contents' => [[
-            'role' => 'user',
-            'parts' => [
-                [
-                    'functionResponse' => [
+    expect($messageMap()['contents'][1])->toBe([
+        'role' => 'user',
+        'parts' => [
+            [
+                'functionResponse' => [
+                    'name' => 'search',
+                    'response' => [
                         'name' => 'search',
-                        'response' => [
-                            'name' => 'search',
-                            'content' => '"[search results]"',
-                        ],
+                        'content' => '"[search results]"',
                     ],
                 ],
             ],
-        ]],
+        ],
     ]);
 });
 

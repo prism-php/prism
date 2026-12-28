@@ -28,6 +28,7 @@ use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ProviderTool;
+use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\ValueObjects\Usage;
 
@@ -60,10 +61,11 @@ class Structured
         $this->validateResponse($data);
 
         $isToolCall = $this->hasToolCalls($data);
+        $toolCalls = $isToolCall ? ToolCallMap::map(data_get($data, 'candidates.0.content.parts', []), $request->messages()) : [];
 
         $responseMessage = new AssistantMessage(
             $this->extractTextContent($data),
-            $isToolCall ? ToolCallMap::map(data_get($data, 'candidates.0.content.parts', [])) : [],
+            $toolCalls,
         );
 
         $request->addMessage($responseMessage);
@@ -74,7 +76,7 @@ class Structured
         );
 
         return match ($finishReason) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
+            FinishReason::ToolCalls => $this->handleToolCalls($data, $request, $toolCalls),
             FinishReason::Stop, FinishReason::Length => $this->handleStop($data, $request, $finishReason),
             default => throw new PrismException('Vertex: unhandled finish reason'),
         };
@@ -209,19 +211,18 @@ class Structured
 
     /**
      * @param  array<string, mixed>  $data
+     * @param  ToolCall[]  $toolCalls  the calls of the response, as already recorded
      */
-    protected function handleToolCalls(array $data, Request $request): StructuredResponse
+    protected function handleToolCalls(array $data, Request $request, array $toolCalls): StructuredResponse
     {
-        $toolCalls = ToolCallMap::map(data_get($data, 'candidates.0.content.parts', []));
-
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
         if ($approvalRequests !== []) {
-            // Record the tool calls + approval requests so the resume pass
-            // can correlate approval responses.
-            $request->addMessage(new AssistantMessage(
+            // Replace the assistant message appended in handle() with one
+            // carrying the approval requests so the resume pass correlates them.
+            $request->replaceLastMessage(new AssistantMessage(
                 $this->extractTextContent($data),
                 $toolCalls,
                 toolApprovalRequests: $approvalRequests,
@@ -231,7 +232,7 @@ class Structured
         $request->addMessage(new ToolResultMessage($toolResults));
         $request->resetToolChoice();
 
-        $this->addStep($data, $request, FinishReason::ToolCalls, $toolResults);
+        $this->addStep($data, $request, FinishReason::ToolCalls, $toolResults, $toolCalls);
 
         if (! $hasPendingToolCalls && $this->shouldContinue($request)) {
             return $this->handle($request);
@@ -243,8 +244,9 @@ class Structured
     /**
      * @param  array<string, mixed>  $data
      * @param  ToolResult[]  $toolResults
+     * @param  ToolCall[]|null  $toolCalls  the calls as the step ran them, so each keeps its id
      */
-    protected function addStep(array $data, Request $request, FinishReason $finishReason, array $toolResults = []): void
+    protected function addStep(array $data, Request $request, FinishReason $finishReason, array $toolResults = [], ?array $toolCalls = null): void
     {
         $isStructuredStep = $finishReason !== FinishReason::ToolCalls;
         $thoughtSummaries = $this->extractThoughtSummaries($data);
@@ -264,7 +266,7 @@ class Structured
                     id: data_get($data, 'id', ''),
                     model: data_get($data, 'modelVersion', ''),
                 ),
-                messages: $request->messages(),
+                messages: $request->storedMessages(),
                 systemPrompts: $request->systemPrompts(),
                 additionalContent: Arr::whereNotNull([
                     'thoughtSummaries' => $thoughtSummaries !== [] ? $thoughtSummaries : null,
@@ -274,7 +276,7 @@ class Structured
                     'urlMetadata' => data_get($data, 'candidates.0.urlContextMetadata.urlMetadata'),
                 ]),
                 structured: $isStructuredStep ? $this->extractStructuredData(data_get($data, 'candidates.0.content.parts.0.text') ?? '') : [],
-                toolCalls: $finishReason === FinishReason::ToolCalls ? ToolCallMap::map(data_get($data, 'candidates.0.content.parts', [])) : [],
+                toolCalls: $finishReason === FinishReason::ToolCalls ? ($toolCalls ?? ToolCallMap::map(data_get($data, 'candidates.0.content.parts', []), $request->messages())) : [],
                 toolResults: $toolResults,
                 raw: $data,
                 toolApprovalRequests: $this->approvalRequestsForStep(),

@@ -791,6 +791,29 @@ it('emits TextStart and TextComplete events for each output item', function (): 
     expect($textStartIndices[1])->toBeLessThan($textCompleteIndices[1]);
 });
 
+/** @return list<\Prism\Prism\Tool> two tools that count their calls */
+function countedStreamTools(int &$calls): array
+{
+    return [
+        Tool::as('weather')
+            ->for('useful when you need to search for current weather conditions')
+            ->withStringParameter('city', 'The city that you want the weather for')
+            ->using(function (string $city) use (&$calls): string {
+                $calls++;
+
+                return "Result for {$city}";
+            }),
+        Tool::as('search')
+            ->for('useful for searching current events or data')
+            ->withStringParameter('query', 'The detailed search query')
+            ->using(function (string $query) use (&$calls): string {
+                $calls++;
+
+                return "Result for {$query}";
+            }),
+    ];
+}
+
 it('ends with a step finish and Stop when the stream closes before a terminal event', function (): void {
     $truncated = collect(explode("\n\n", (string) file_get_contents(__DIR__.'/../../Fixtures/openai/stream-with-tools-responses-1.json')))
         ->reject(fn (string $event): bool => str_contains($event, '"type":"response.completed"'))
@@ -801,24 +824,10 @@ it('ends with a step finish and Stop when the stream closes before a terminal ev
     ])->preventStrayRequests();
 
     $calls = 0;
-    $countCall = function (string $input) use (&$calls): string {
-        $calls++;
-
-        return "Result for {$input}";
-    };
 
     $events = collect(iterator_to_array(Prism::text()
         ->using('openai', 'gpt-4o')
-        ->withTools([
-            Tool::as('weather')
-                ->for('useful when you need to search for current weather conditions')
-                ->withStringParameter('city', 'The city that you want the weather for')
-                ->using($countCall),
-            Tool::as('search')
-                ->for('useful for searching current events or data')
-                ->withStringParameter('query', 'The detailed search query')
-                ->using($countCall),
-        ])
+        ->withTools(countedStreamTools($calls))
         ->withMaxSteps(3)
         ->withPrompt('What is the weather in Detroit?')
         ->asStream(), false));
@@ -830,6 +839,29 @@ it('ends with a step finish and Stop when the stream closes before a terminal ev
         ->and($events->last())->toBeInstanceOf(StreamEndEvent::class);
 
     Http::assertSentCount(1);
+});
+
+it('runs each tool once when the stream has its terminal event', function (): void {
+    $fixture = fn (int $step): string => (string) file_get_contents(__DIR__."/../../Fixtures/openai/stream-with-tools-responses-{$step}.json");
+
+    Http::fake([
+        '*' => Http::sequence()
+            ->push($fixture(1), 200, ['Content-Type' => 'text/event-stream'])
+            ->push($fixture(2), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+
+    iterator_to_array(Prism::text()
+        ->using('openai', 'gpt-4o')
+        ->withTools(countedStreamTools($calls))
+        ->withMaxSteps(3)
+        ->withPrompt('What is the weather in Detroit?')
+        ->asStream(), false);
+
+    expect($calls)->toBe(2);
+
+    Http::assertSentCount(2);
 });
 
 it('reports each step\'s usage on its step finish and the total on stream end', function (): void {
@@ -946,3 +978,23 @@ it('completes the reasoning and text it started when the response fails mid-outp
         ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->usage->completionTokens)->toBe(4)
         ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error);
 });
+
+it('ends a completed text stream as a stop when the response leaves its status out', function (array $response): void {
+    $sse = collect([
+        ['type' => 'response.created', 'response' => ['id' => 'resp_1', 'model' => 'm', 'status' => 'in_progress']],
+        ['type' => 'response.output_text.delta', 'item_id' => 'msg_1', 'output_index' => 0, 'content_index' => 0, 'delta' => 'Sunny'],
+        ['type' => 'response.completed', 'response' => ['id' => 'resp_1', 'model' => 'm', ...$response]],
+    ])->map(fn (array $event): string => 'event: '.$event['type']."\ndata: ".json_encode($event)."\n\n")->implode('');
+    Http::fake(['*' => Http::response($sse, 200, ['Content-Type' => 'text/event-stream'])])->preventStrayRequests();
+
+    $events = collect(iterator_to_array(Prism::text()->using('openai', 'm')->withPrompt('What is the weather?')->asStream(), false));
+
+    expect($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
+        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop);
+})->with([
+    'the message says it is completed' => [['output' => [['type' => 'message', 'id' => 'msg_1', 'role' => 'assistant', 'status' => 'completed', 'content' => [['type' => 'output_text', 'text' => 'Sunny', 'annotations' => []]]]]]],
+    'the message has no status either' => [['output' => [['type' => 'message', 'id' => 'msg_1', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => 'Sunny', 'annotations' => []]]]]]],
+    'no output is listed' => [['output' => []]],
+    'the output is left out' => [[]],
+    'the status is null' => [['status' => null, 'output' => []]],
+]);

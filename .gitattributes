@@ -2,6 +2,12 @@
 # does not report every file as modified after a formatter run.
 * text=auto eol=lf
 
+# Files compared byte for byte: kept exactly as they are in the repository.
+/tests/Fixtures/cache-stability-hints.json -text
+/tests/Fixtures/embedding-decoding.json    -text
+/tests/Fixtures/media-fetch-guard.json     -text
+/tests/Fixtures/perplexity/documented-agent-response.json -text
+
 /.github            export-ignore
 /assets             export-ignore
 /bin                export-ignore

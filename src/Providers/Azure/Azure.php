@@ -29,6 +29,7 @@ use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\ProviderKey;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 
@@ -59,6 +60,8 @@ class Azure extends Provider
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        $this->markRequestFormat($request);
+
         $builtUrl = $this->buildUrl($request->model());
 
         $handler = new Text(
@@ -76,6 +79,8 @@ class Azure extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        $this->markRequestFormat($request);
+
         $builtUrl = $this->buildUrl($request->model());
 
         $handler = new Structured(
@@ -127,6 +132,8 @@ class Azure extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        $this->markRequestFormat($request);
+
         $builtUrl = $this->buildUrl($request->model());
 
         $handler = new Stream(
@@ -220,7 +227,7 @@ class Azure extends Provider
 
         $client = $this->baseClient()
             ->withHeaders([
-                'api-key' => $this->apiKey,
+                'api-key' => ProviderKey::clean($this->apiKey),
             ])
             ->withOptions($options)
             ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))

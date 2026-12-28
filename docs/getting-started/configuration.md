@@ -100,6 +100,8 @@ $response = Prism::text()
 
 A trailing slash, or a difference in the case of the scheme or host, is the same endpoint. A different scheme, host, port, path or query is not. A Vertex `region` must contain only lowercase letters, digits and hyphens. A `url`, configured or per call, that contains whitespace or a control character anywhere, including at either end, is refused with `InvalidArgumentException` before any request is made; it is not trimmed.
 
+Whitespace around an `api_key` is removed. A key with a line break inside is refused with an `InvalidArgumentException` before any request is made. A custom provider registered with `extend()` gets its key as configured.
+
 ### Per-call urls may not choose a private address
 
 A `url` in `config/prism.php` may point anywhere, including a model server on `localhost` or the local network. A `url` passed for one call may not. Before any request is made, a per-call `url` is refused with `PrismUrlRefused` (code `private_address_refused`) when its host is:

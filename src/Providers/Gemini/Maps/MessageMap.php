@@ -77,6 +77,11 @@ class MessageMap
 
     protected function mapToolResultMessage(ToolResultMessage $message): void
     {
+        // A tool message that holds only decisions has nothing to send.
+        if ($message->toolResults === []) {
+            return;
+        }
+
         $parts = [];
         foreach ($message->toolResults as $toolResult) {
             $parts[] = [

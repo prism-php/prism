@@ -47,12 +47,7 @@ class SameOriginRedirects
 
                 $response->getBody()->close();
 
-                throw new PrismUrlRefused('redirect_refused', sprintf(
-                    'The provider at %s answered with a %d redirect to %s. Redirects are followed only within the same origin (scheme, host and port), so it was not followed.',
-                    self::describe($from),
-                    $response->getStatusCode(),
-                    $to === null ? 'a location that could not be parsed' : self::describe($to),
-                ));
+                throw new PrismUrlRefused('redirect_refused', 'The endpoint answered with a redirect to a different origin; it was not followed.');
             }
         );
     }
@@ -141,21 +136,5 @@ class SameOriginRedirects
                 default => null,
             },
         ];
-    }
-
-    /**
-     * Scheme, host and port only: never a path, query or user info. The
-     * target comes from a response header, so anything outside printable
-     * ASCII is replaced before it reaches a message or a log line.
-     *
-     * @param  array{string, string, int|null}  $origin
-     */
-    protected static function describe(array $origin): string
-    {
-        [$scheme, $host, $port] = $origin;
-
-        $text = sprintf('%s://%s%s', $scheme, $host, $port === null ? '' : ':'.$port);
-
-        return (string) preg_replace('/[^\x21-\x7E]/', '?', $text);
     }
 }

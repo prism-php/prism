@@ -1,0 +1,79 @@
+[
+    {
+        "type": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "toolu_t1",
+                "name": "ask",
+                "arguments": {
+                    "q": "toolu_t1"
+                }
+            },
+            {
+                "id": "toolu_t2",
+                "name": "ask",
+                "arguments": {
+                    "q": "toolu_t2"
+                }
+            }
+        ],
+        "additional_content": {
+            "content_blocks": [
+                {
+                    "type": "tool_use",
+                    "id": "toolu_t1",
+                    "name": "ask",
+                    "input": {
+                        "q": "toolu_t1"
+                    }
+                },
+                {
+                    "type": "fallback",
+                    "from": {
+                        "model": "a"
+                    },
+                    "to": {
+                        "model": "b"
+                    }
+                },
+                {
+                    "type": "tool_use",
+                    "id": "toolu_t2",
+                    "name": "ask",
+                    "input": {
+                        "q": "toolu_t2"
+                    }
+                }
+            ],
+            "stop_reason": "tool_use",
+            "fallbacks": [
+                {
+                    "from": "a",
+                    "to": "b"
+                }
+            ]
+        }
+    },
+    {
+        "type": "tool_result",
+        "tool_results": [
+            {
+                "tool_call_id": "toolu_t1",
+                "tool_name": "ask",
+                "args": {
+                    "q": "toolu_t1"
+                },
+                "result": "answer for toolu_t1"
+            },
+            {
+                "tool_call_id": "toolu_t2",
+                "tool_name": "ask",
+                "args": {
+                    "q": "toolu_t2"
+                },
+                "result": "answer for toolu_t2"
+            }
+        ]
+    }
+]
