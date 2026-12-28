@@ -435,6 +435,19 @@ Prism::text()
 - **container**: Configure the execution environment
   - `type`: Set to `'auto'` for automatic environment selection
 
+#### Generated files
+
+When the answer links to a file the code interpreter wrote, the link comes back as a citation. Its `containerId` and `fileId` are what you need to download the file from OpenAI's API:
+
+```php
+foreach ($response->additionalContent['citations'] ?? [] as $part) {
+    foreach ($part->citations as $citation) {
+        $containerId = $citation->additionalContent['containerId'] ?? null;
+        $fileId = $citation->additionalContent['fileId'] ?? null;
+    }
+}
+```
+
 ## Additional Message Attributes
 
 Adding optional parameters to a `UserMessage` like the `name` field can be done through the `additionalAttributes` parameter.
