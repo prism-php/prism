@@ -71,7 +71,9 @@ use Prism\Prism\ValueObjects\ToolResult;
  *
  * Three shapes are read with one expectation less, each for one call only (see
  * g392pOpenShapes()): the text of that call can be missing or come again. What
- * runs is checked in them like everywhere.
+ * runs is checked in them like everywhere. In two more shapes a call has no
+ * outcome at all (see g392pWithoutOutcome()): these are counted too, and a call
+ * without one in any other shape turns the test red.
  *
  * Every argument set is `{token}`, so the stored-arguments refusal (one string
  * under `raw` or `input`) never applies, and every request is marked as sent.
@@ -151,6 +153,7 @@ const G392P_LATER_STEP = 'Tool call was not run because a later step replaced it
 const G392P_NO_RESULT = 'Tool call has no stored result, it may have run';
 const G392P_MORE_QUESTIONS = 'Not run: this call has more than one question, so it is not clear which answer belongs to it.';
 const G392P_NAMES_NO_CALL = 'Not run: a question or an answer stored for this step cannot be read, so it is not clear whether this call may run.';
+const G392P_TEXTS = [G392P_NO_DECISION, G392P_LATER_STEP, G392P_NO_RESULT, G392P_REPEATED, G392P_MORE_QUESTIONS, G392P_NAMES_NO_CALL];
 
 /**
  * An integer setting from the environment. Unset means the default; a value
@@ -757,11 +760,14 @@ final class G392PropertyFake
     public static array $seen = [];
 
     /**
-     * The seeds of the cases drawn in one of the three open shapes.
+     * The seeds of the cases drawn in one of the open shapes.
      *
      * @var array<string, list<int>>
      */
     public static array $open = [];
+
+    /** The seed of the case that is judged. */
+    public static int $seed = 0;
 
     /**
      * @return array<string, mixed>
@@ -972,9 +978,10 @@ function g392pWrapped(ToolCall $call): bool
 }
 
 /**
- * Which result of a segment answers which call of its step: the same id,
- * name and arguments first, then a result without arguments for a call in
- * the stored form, then the same id and name, then the same id. Each result
+ * Which result of a segment answers which call of its step: a text that tells
+ * no outcome is of the call with both its ids, so that of two equal calls each
+ * keeps its own text. Then the same id, name and arguments, then a result
+ * without arguments for a call in the stored form, then the same id and name, then the same id. Each result
  * answers one call; the calls are taken in order.
  *
  * @param  list<ToolCall>  $calls
@@ -984,6 +991,7 @@ function g392pWrapped(ToolCall $call): bool
 function g392pAnswers(array $calls, array $results): array
 {
     $passes = [
+        fn (ToolCall $c, ToolResult $r): bool => in_array($r->result, G392P_TEXTS, true) && $c->resultId !== null && $r->toolCallResultId === $c->resultId && $r->toolCallId === $c->id && $r->toolName === $c->name,
         fn (ToolCall $c, ToolResult $r): bool => $r->toolCallId === $c->id && $r->toolName === $c->name && g392pSorted($r->args) === g392pSorted($c->arguments()),
         fn (ToolCall $c, ToolResult $r): bool => $r->args === [] && $r->toolCallId === $c->id && $r->toolName === $c->name && g392pWrapped($c),
         fn (ToolCall $c, ToolResult $r): bool => $r->toolCallId === $c->id && $r->toolName === $c->name,
@@ -1058,7 +1066,8 @@ function g392pBelonging(array $steps): array
  *
  * - D: behind a later step that uses the id again stands a result with both ids
  *   of a call, and its arguments give it to another call of the step. Once the
- *   call has its text, each resume can write that text one more time;
+ *   call has its text, each resume can write that text one more time, also under
+ *   the second id of an equal call, whose own text is read as this call's;
  * - E: calls alike in id, name and arguments, and the result of the first of
  *   them stands behind a later step without the id. The text of another one can
  *   be read as the first one's, and be written one more time;
@@ -1116,14 +1125,106 @@ function g392pOpenShapes(array $messages): array
 }
 
 /**
+ * Which result answers which call of an earlier step where its results stand on
+ * both sides of a later use of the id: one that belongs here from behind that
+ * use, and one from before it that is stored behind another step, under both
+ * ids and with the arguments of its call. Both can be read beside their calls,
+ * so each answers one. Empty for any other step. Prism can also leave the second
+ * where it stands, as when its call was denied: so this only adds that a call
+ * may get nothing.
+ *
+ * @param  list<ToolResult>  $stored  the results stored directly behind the step
+ * @param  list<array{calls: list<ToolCall>, requests: list<ToolApprovalRequest>, results: array<int, ToolResult>, responses: list<ToolApprovalResponse>}>  $steps  the step and those after it
+ * @return array<int, ToolResult> by the place of the call
+ */
+function g392pAnswersOfBoth(array $stored, array $steps): array
+{
+    $step = $steps[0];
+    $later = array_merge([], ...array_column(array_slice($steps, 1), 'results'));
+    $isOutput = fn (ToolResult $r): bool => ! in_array($r->result, G392P_TEXTS, true);
+    $answers = [];
+
+    foreach (array_unique(array_map(fn (ToolCall $c): string => $c->id, $step['calls'])) as $id) {
+        $calls = array_filter($step['calls'], fn (ToolCall $c): bool => $c->id === $id);
+        $moved = array_filter($step['results'], fn (ToolResult $r): bool => $r->toolCallId === $id && $isOutput($r) && ! in_array($r, $stored, true));
+        $others = [];
+
+        foreach ($calls as $call) {
+            if (g392pNamedByBothIds([$step], $call)) {
+                continue;
+            }
+
+            $others = [...$others, ...array_slice(array_filter($later, fn (ToolResult $r): bool => $isOutput($r) && $r->toolCallResultId === $call->resultId && g392pNames($call, $r)), 0, 1)];
+        }
+
+        if ($moved === [] || $others === []) {
+            continue;
+        }
+
+        $results = [...array_values($step['results']), ...$others];
+
+        foreach (g392pAnswers($calls, $results) as $i => $j) {
+            $answers[$i] = $results[$j];
+        }
+    }
+
+    return $answers;
+}
+
+/**
+ * Why a gated call has no outcome at all, or null where nothing known explains
+ * it. In both shapes the call shares its id and its tool with another call of
+ * the step, and the stored result of that other call is read as this one's:
+ *
+ * - G: the arguments of that result fit no call of the step with this id and
+ *   tool, so the first one without a result takes it;
+ * - H: they fit several of them, which are equal, so the first of these takes
+ *   it.
+ *
+ * @param  array{calls: list<ToolCall>, requests: list<ToolApprovalRequest>, results: array<int, ToolResult>, responses: list<ToolApprovalResponse>}  $step
+ */
+function g392pWithoutOutcome(array $step, ToolCall $call): ?string
+{
+    $sharing = array_filter($step['calls'], fn (ToolCall $c): bool => $c->id === $call->id && $c->name === $call->name);
+    $shapes = [];
+
+    foreach ($step['results'] as $result) {
+        $isOfAnother = array_filter($sharing, fn (ToolCall $c): bool => $c !== $call && $c->id === $result->toolCallId && $c->name === $result->toolName && $c->resultId === $result->toolCallResultId) !== [];
+
+        if (! $isOfAnother) {
+            continue;
+        }
+        if (in_array($result->result, G392P_TEXTS, true)) {
+            continue;
+        }
+
+        $fitting = array_filter($sharing, fn (ToolCall $c): bool => g392pSorted($c->arguments()) === g392pSorted($result->args));
+
+        if ($fitting === []) {
+            $shapes['G'] = true;
+        } elseif (count($fitting) > 1 && in_array($call, $fitting, true)) {
+            $shapes['H'] = true;
+        }
+    }
+
+    return array_key_first($shapes);
+}
+
+/**
  * How many cases of a run may have this shape. In 15,000 drawn cases F came up
  * 47 times, D and E once each. The rates here are the highest that still fit
  * that count, and five times the spread is added, so that a run goes red when
- * the generator has changed and not by chance.
+ * the generator has changed and not by chance. The rates of G and H are set in
+ * the same way: in 124,800 drawn cases G came up 1,456 times and H 432 times.
  */
 function g392pOpenLimit(string $shape, int $cases): int
 {
-    $mean = $cases * ($shape === 'F' ? 0.0042 : 0.00037);
+    $mean = $cases * match ($shape) {
+        'F' => 0.0042,
+        'G' => 0.013,
+        'H' => 0.0039,
+        default => 0.00037,
+    };
 
     return (int) floor($mean + 5 * sqrt($mean) + 2);
 }
@@ -1162,6 +1263,8 @@ function g392pPredict(array $messages): array
         $newest = $k === count($steps) - 1;
 
         if (! $newest) {
+            $ofBoth = g392pAnswersOfBoth($raw[$k]['results'], array_slice($steps, $k));
+
             foreach ($step['calls'] as $i => $call) {
                 $resultLater = $resultLater || (g392pIsGated($call->name) && g392pNamedByBothIds(array_slice($raw, $k + 1), $call));
                 // Its text is stored, and can come one more time.
@@ -1183,10 +1286,20 @@ function g392pPredict(array $messages): array
 
                     if ($isLater) {
                         $either[] = ['step' => $k, 'keys' => [null, $key(G392P_NO_RESULT)]];
-                    } elseif ($fits && $isOfAnother && ! $isApproved) { // that one may be sent beside the other call
-                        $either[] = ['step' => $k, 'keys' => [$key(G392P_NO_RESULT), $key(G392P_LATER_STEP)]];
+
+                        continue;
+                    }
+
+                    $texts = $fits && $isOfAnother && ! $isApproved // that one may be sent beside the other call
+                        ? [$key(G392P_NO_RESULT), $key(G392P_LATER_STEP)]
+                        : [$key($isApproved || $fits || g392pNamedByBothIds([$step], $call) ? G392P_NO_RESULT : G392P_LATER_STEP)];
+
+                    if (isset($ofBoth[$i])) {
+                        $either[] = ['step' => $k, 'keys' => [null, ...$texts]];
+                    } elseif (count($texts) > 1) {
+                        $either[] = ['step' => $k, 'keys' => $texts];
                     } else {
-                        $added[$k][] = $key($isApproved || $fits || g392pNamedByBothIds([$step], $call) ? G392P_NO_RESULT : G392P_LATER_STEP);
+                        $added[$k][] = $texts[0];
                     }
                 }
             }
@@ -1608,6 +1721,58 @@ function g392pGeminiWireMispairs(array $history): bool
 }
 
 /**
+ * Whether the results a resume adds to the newest step would reach another call
+ * on Gemini's wire. They go directly behind the step, before a reply that
+ * stands there, so a result stored behind that reply comes after them. The
+ * results of a tool are put in the order of its calls only where each tells its
+ * call: one with an empty id does so by its arguments. Where those are not the
+ * call's own, the order stays, and an added result can stand at the place of
+ * another call. Nothing may run then.
+ *
+ * @param  list<mixed>  $history  one whose newest step repeats no call id
+ */
+function g392pGeminiPlacesMispair(array $history): bool
+{
+    $at = g392pLastToolStep($history);
+    $before = $behind = [];
+    $isBehind = false;
+
+    foreach ($at < 0 ? [] : array_slice($history, $at + 1) as $message) {
+        if (! $message instanceof ToolResultMessage) {
+            $isBehind = true;
+        } elseif ($isBehind) {
+            $behind = [...$behind, ...$message->toolResults];
+        } else {
+            $before = [...$before, ...$message->toolResults];
+        }
+    }
+
+    foreach ($at < 0 ? [] : G392P_GATED as $tool) {
+        $calls = array_values(array_filter($history[$at]->toolCalls, fn (ToolCall $c): bool => $c->name === $tool));
+        $ofTool = fn (array $results): array => array_values(array_filter($results, fn (ToolResult $r): bool => $r->toolName === $tool));
+        $later = $ofTool($behind);
+        $unnamed = array_filter([...$ofTool($before), ...$later], fn (ToolResult $r): bool => $r->toolCallId === ''
+            && array_filter($calls, fn (ToolCall $c): bool => $c->id === '' && g392pSorted($c->arguments()) === g392pSorted($r->args)) === []);
+
+        if ($unnamed === []) {
+            continue;
+        }
+
+        // Every call without a result behind the reply has its own before it.
+        $idsBehind = array_map(fn (ToolResult $r): string => $r->toolCallId, $later);
+        $order = [...array_values(array_diff(array_map(fn (ToolCall $c): string => $c->id, $calls), $idsBehind)), ...$idsBehind];
+
+        foreach ($order as $place => $id) {
+            if ($id !== '' && ($calls[$place] ?? null)?->id !== $id) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
  * One resume over $history on $path, checked against the model: the calls
  * that ran, the results added to each segment (and, on a stream, the events),
  * and afterwards every gated call answered by exactly one result of its own
@@ -1632,14 +1797,14 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
         // and no tool ran.
         $expected = $provider === 'openai'
             ? $refusal instanceof PrismDuplicateToolCallId && g392pResponsesRepeats($history, g392pSettled($predicted, array_filter(array_merge([], ...array_column($predicted['either'], 'keys')))))
-            : $provider === 'gemini' && g392pGeminiWireMispairs($history);
-
-        if (! $expected) {
-            throw $refusal;
-        }
+            : $provider === 'gemini' && (g392pGeminiWireMispairs($history) || ($predicted['runs'] !== [] && g392pGeminiPlacesMispair($history)));
 
         $sent = count(Http::recorded()) - $sentBefore;
         $runs = array_slice($ran, $before);
+
+        if (! $expected) {
+            return $done('refused where the model expects a request, with '.$refusal::class.", after sending {$sent} request(s) and running ".json_encode($runs), $history, true);
+        }
 
         return $done($sent === 0 && $runs === [] ? null : "refused after sending {$sent} request(s) and running ".json_encode($runs), $history, true);
     }
@@ -1697,18 +1862,35 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
     $final = $path === 'stream' ? $kept : $resumed['sent'];
     $added = g392pAdded($history, $final);
 
-    $finalSteps = g392pBelonging(g392pSteps($final));
+    $storedSteps = g392pSteps($final);
+    $finalSteps = g392pBelonging($storedSteps);
     $open = g392pOpenShapes($history);
 
     foreach ($finalSteps as $k => $step) {
         $answers = g392pAnswers($step['calls'], $step['results']);
+        $ofBoth = $k === count($finalSteps) - 1 ? [] : g392pAnswersOfBoth($storedSteps[$k]['results'], array_slice($finalSteps, $k));
 
         foreach ($step['calls'] as $i => $call) {
             // In these shapes what it has is there, under both its ids.
             $isThere = in_array($open["{$k}/{$i}"] ?? null, ['E', 'F'], true) && g392pNamedByBothIds([$step], $call);
 
-            if (g392pIsGated($call->name) && ! isset($answers[$i]) && ! $isThere && ! g392pNamedByBothIds(array_slice($finalSteps, $k + 1), $call)) {
+            if (g392pIsGated($call->name) && ! isset($answers[$i]) && ! isset($ofBoth[$i]) && ! $isThere && ! g392pNamedByBothIds(array_slice($finalSteps, $k + 1), $call)) {
                 return $done("invariant 5 (one outcome per gated call): step {$k} call {$i} ({$call->id}) has none", $kept);
+            }
+
+            // What is read as its result can be another call's, by the second id.
+            $read = isset($answers[$i]) ? $step['results'][$answers[$i]] : $ofBoth[$i] ?? null;
+
+            if (g392pIsGated($call->name) && $call->resultId !== null && $read instanceof ToolResult && $read->toolCallResultId !== $call->resultId && ! g392pNamedByBothIds($finalSteps, $call)) {
+                $shape = g392pWithoutOutcome($step, $call);
+
+                if ($shape === null) {
+                    return $done("invariant 5 (one outcome per gated call): step {$k} call {$i} ({$call->id}) has only the result of another call", $kept);
+                }
+
+                if (! in_array(G392PropertyFake::$seed, G392PropertyFake::$open[$shape] ?? [], true)) {
+                    G392PropertyFake::$open[$shape][] = G392PropertyFake::$seed;
+                }
             }
         }
 
@@ -2474,6 +2656,18 @@ function g392pFixedCases(): array
             'repeat' => 'approve-all',
             'provider' => 'gemini',
         ]],
+        // Two questions carry one approval id, so the one yes cannot say which
+        // of the two calls it is for: neither is run.
+        'one approval id for two calls' => ['shape' => 'repeated-approval-id', 'case' => [
+            'calls' => [['id' => 'a', 'tool' => 'gate_x', 'token' => 't0'], ['id' => 'b', 'tool' => 'gate_y', 'token' => 't1']],
+            'prior' => [],
+            'requests' => [['approvalId' => 'apr_0', 'toolCallId' => 'a'], ['approvalId' => 'apr_0', 'toolCallId' => 'b']],
+            'responses' => [['approvalId' => 'apr_0', 'approved' => true, 'reason' => null]],
+            'inserts' => [],
+            'split' => false,
+            'repeat' => 'again',
+            'provider' => 'gemini',
+        ]],
     ];
 }
 
@@ -2768,13 +2962,15 @@ dataset('g392p resume paths', [
 ]);
 
 it('pairs every approval with its own call on resume, and nothing runs twice', function (string $path, int $salt): void {
-    G392PropertyFake::$open = ['D' => [], 'E' => [], 'F' => []];
+    G392PropertyFake::$open = ['D' => [], 'E' => [], 'F' => [], 'G' => [], 'H' => []];
     $size = count(g392pSeeds($salt));
     $generate = function (G392PropertyRng $rng, int $seed): array {
         $case = g392pGenerate($rng, $seed);
+        G392PropertyFake::$seed = $seed;
 
-        // Only Gemini cases are counted, as in the count the limits rest on; the
-        // expectation is left out in OpenAI cases too. A parallel run does not
+        // Only Gemini cases are counted for D, E and F, as in the count their limits
+        // rest on; the expectation is left out in OpenAI cases too. G and H are
+        // counted for every provider, where a case is judged. A parallel run does not
         // show the printed line; the limits still turn the test red there, and
         // the nightly run shows it.
         foreach ($case['provider'] === 'gemini' ? array_unique(g392pOpenShapes(g392pHistory($case))) : [] as $shape) {
@@ -2788,7 +2984,7 @@ it('pairs every approval with its own call on resume, and nothing runs twice', f
         g392pForAll("direct history, {$path}", $salt, $generate, fn (array $case): ?string => g392pCheckDirect($case, $path), fixed: g392pFixedCases());
     } finally {
         foreach (G392PropertyFake::$open as $shape => $seeds) {
-            fwrite(STDERR, sprintf("direct history, %s: open shape %s met %d times in a run of %d, Gemini cases only, limit %d, seeds: %s\n", $path, $shape, count($seeds), $size, g392pOpenLimit($shape, $size), $seeds === [] ? 'none' : implode(', ', $seeds)));
+            fwrite(STDERR, sprintf("direct history, %s: open shape %s met %d times in a run of %d, %s, limit %d, seeds: %s\n", $path, $shape, count($seeds), $size, in_array($shape, ['G', 'H'], true) ? 'all providers' : 'Gemini cases only', g392pOpenLimit($shape, $size), $seeds === [] ? 'none' : implode(', ', $seeds)));
         }
     }
 

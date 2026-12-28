@@ -103,7 +103,7 @@ it can name a key twice.
 Resume with the decisions — approved calls execute, denied calls produce a
 denial result the model sees:
 
-An unanswered approval produces `No approval response provided`. An explicit denial without a reason produces `User denied tool execution`; a supplied reason replaces that default, but is not always passed on (see Known limits in the package's README). When an approval for the call is stored before the denial and the call has no stored result, the model reads `Tool call has no stored result, it may have run`, followed by your reason. Once a later step follows, the reason can be missing. Each tool call is paired with its own approval through its call id, so a step in which two calls share an id (or two approval requests name one call id, or two approval requests share one approval id) is denied: none of its gated calls run, whatever was decided. Each receives `Tool call was not run because another call in this step has the same id`. A single call that two approval requests name receives the reasons given with the denials instead, or `Not run: this call has more than one question, so it is not clear which answer belongs to it.` when there are none. Approval decisions and the pending call's arguments must be stored and correlated by your application.
+An unanswered approval produces `No approval response provided`. An explicit denial without a reason produces `User denied tool execution`; a supplied reason replaces that default, but is not always passed on (see Known limits in the package's README). When an approval for the call is stored before the denial and the call has no stored result, the model reads `Tool call has no stored result, it may have run`, followed by your reason. Once a later step follows, the reason can be missing. Each tool call is paired with its own approval through its call id, so a step in which two calls share an id (or two approval requests name one call id, or two approval requests share one approval id) is denied: none of its gated calls run, whatever was decided. Each receives `Tool call was not run because another call in this step has the same id`, except in the known limit below. A single call that two approval requests name receives the reasons given with the denials instead, or `Not run: this call has more than one question, so it is not clear which answer belongs to it.` when there are none. Approval decisions and the pending call's arguments must be stored and correlated by your application.
 
 ```php
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -178,13 +178,14 @@ is denied as replaced (below).
 A tool result belongs to one call of the step it is recorded after: the call
 with the same call id, tool name and arguments, otherwise one with the same
 call id and tool name, otherwise one with the same call id. So when calls share
-an id each one still gets its own result, and a result recorded after a later
+an id each one can still get its own result, and a result recorded after a later
 step answers that later step's call when it fits it. A result that fits only an
 earlier call is sent beside that call when the conversation shows which call it
 belongs to. When the call was denied and never approved, the result stays
-where you stored it. Every approval-required call gets a result. A call whose
-result is stored does not run. Only calls of the newest step can still
-start. If a later assistant message with tool calls follows a step that was
+where you stored it. Every approval-required call gets a result, except in the
+known limit below. A call whose result is stored does not run. Only calls of the
+newest step can still start.
+If a later assistant message with tool calls follows a step that was
 waiting for approval, the earlier step can no longer be resumed: each of its
 approval-required calls that has no result is denied once, whatever was decided
 for it. The text is `Tool call was not run because a later step replaced it` or
@@ -194,10 +195,12 @@ first has no result, a result stored later can be read as the answer to the
 second. Store each result directly after its call.
 
 Known limit: where calls of one step share an id, a stored result cannot always
-be matched to its call. Gemini, Vertex AI and Ollama can then get fewer outputs
-than calls, or a later approved call can be refused. Give each call of a step an
-id of its own. Where you cannot, store each result directly behind its own step,
-with the `toolCallId`, the `toolCallResultId` and the arguments of its own call.
+be matched to its call. A call can then be left without a result or get a second
+one, so that Gemini, Vertex AI, Ollama and OpenAI can get fewer outputs than
+calls, and a provider can refuse such a request. A later approved call can also
+be refused. Give each call of a step an id of its own. Where you cannot, store
+each result directly behind its own step, with the `toolCallId`, the
+`toolCallResultId` and the arguments of its own call.
 
 ### Each send runs approved calls
 
