@@ -6,6 +6,7 @@ namespace Tests\Providers\Gemini;
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
@@ -526,4 +527,23 @@ it('passes service_tier in the request body for structured output', function ():
 
         return true;
     });
+});
+
+it('reports a blocked prompt as ContentFilter', function (): void {
+    Http::fake([
+        '*' => Http::response([
+            'promptFeedback' => ['blockReason' => 'PROHIBITED_CONTENT'],
+            'usageMetadata' => ['promptTokenCount' => 7, 'totalTokenCount' => 7],
+            'modelVersion' => 'gemini-2.5-flash',
+        ]),
+    ])->preventStrayRequests();
+
+    $response = Prism::structured()
+        ->using(Provider::Gemini, 'gemini-2.5-flash')
+        ->withSchema(new ObjectSchema('output', 'the output object', [new StringSchema('answer', 'The answer')], ['answer']))
+        ->withPrompt('A prompt Gemini blocks')
+        ->asStructured();
+
+    expect($response->finishReason)->toBe(FinishReason::ContentFilter);
+    expect($response->structured)->toBe([]);
 });

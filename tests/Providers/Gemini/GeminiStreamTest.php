@@ -239,6 +239,20 @@ it('ends the step with an error when Gemini sends an error chunk mid-stream', fu
     expect($lastEvent->finishReason)->toBe(FinishReason::Error);
 });
 
+it('reports a blocked prompt as ContentFilter', function (): void {
+    FixtureResponse::fakeResponseSequence('*', 'gemini/stream-blocked-prompt');
+
+    $events = collect(iterator_to_array(Prism::text()
+        ->using(Provider::Gemini, 'gemini-2.5-flash')
+        ->withPrompt('A prompt Gemini blocks')
+        ->asStream(), false));
+
+    expect($events->whereInstanceOf(TextDeltaEvent::class))->toBeEmpty();
+    expect($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::ContentFilter);
+    expect($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::ContentFilter);
+    expect($events->whereInstanceOf(StreamEndEvent::class)->sole()->usage->promptTokens)->toBe(7);
+});
+
 it('can generate text stream using file_search provider tool with options', function (): void {
     FixtureResponse::fakeResponseSequence('*', 'gemini/stream-basic-text');
 
