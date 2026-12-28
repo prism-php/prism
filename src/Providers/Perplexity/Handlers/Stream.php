@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Perplexity\Handlers;
 use Generator;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Prism\Prism\Enums\Citations\CitationSourceType;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider as ProviderEnum;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
@@ -17,6 +18,7 @@ use Prism\Prism\Providers\Perplexity\Concerns\ExtractsMeta;
 use Prism\Prism\Providers\Perplexity\Concerns\ExtractsUsage;
 use Prism\Prism\Providers\Perplexity\Concerns\HandlesHttpRequests;
 use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
@@ -28,6 +30,8 @@ use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
+use Prism\Prism\ValueObjects\Citation;
+use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Usage;
 use Psr\Http\Message\StreamInterface;
 use Throwable;
@@ -70,6 +74,8 @@ class Stream
         $text = '';
         $finishReason = null;
         $stepUsage = null;
+        $citationUrls = [];
+        $searchResults = [];
 
         while (! $response->getBody()->eof()) {
             $data = $this->parseNextDataLine($response->getBody());
@@ -114,6 +120,17 @@ class Stream
                 continue;
             }
 
+            // Sonar repeats these lists across chunks and may update them in chat.completion.done.
+            $urls = $data['citations'] ?? null;
+            if (is_array($urls) && array_is_list($urls) && $urls !== []) {
+                $citationUrls = $urls;
+            }
+
+            $results = $data['search_results'] ?? null;
+            if (is_array($results) && array_is_list($results) && $results !== []) {
+                $searchResults = $results;
+            }
+
             $content = data_get($data, 'choices.0.delta.content', '') ?? '';
 
             if ($content !== '') {
@@ -154,6 +171,20 @@ class Stream
             );
         }
 
+        $citations = $this->mapCitations($citationUrls, $searchResults);
+        if ($citations !== []) {
+            $this->state->addCitation(new MessagePartWithCitations(outputText: $text, citations: $citations));
+
+            foreach ($citations as $citation) {
+                yield new CitationEvent(
+                    id: EventID::generate(),
+                    timestamp: time(),
+                    citation: $citation,
+                    messageId: $this->state->messageId(),
+                );
+            }
+        }
+
         if ($stepUsage instanceof Usage) {
             $this->state->addUsage($stepUsage);
         }
@@ -173,7 +204,52 @@ class Stream
             timestamp: time(),
             finishReason: $this->state->finishReason() ?? FinishReason::Stop,
             usage: $this->state->usage() ?? new Usage(0, 0),
+            citations: $this->state->citations() ?: null,
         );
+    }
+
+    /**
+     * @param  list<mixed>  $citationUrls
+     * @param  list<mixed>  $searchResults
+     * @return list<Citation>
+     */
+    protected function mapCitations(array $citationUrls, array $searchResults): array
+    {
+        $resultsByUrl = [];
+        $resultUrls = [];
+        foreach ($searchResults as $index => $result) {
+            $url = is_array($result) ? ($result['url'] ?? null) : null;
+            if (! is_string($url)) {
+                continue;
+            }
+            if ($url === '') {
+                continue;
+            }
+
+            $resultsByUrl[$url] = $result;
+            $resultUrls[$index] = $url;
+        }
+
+        $citations = [];
+        foreach ($citationUrls === [] ? $resultUrls : $citationUrls as $index => $url) {
+            if (! is_string($url)) {
+                continue;
+            }
+            if ($url === '') {
+                continue;
+            }
+            $title = $resultsByUrl[$url]['title'] ?? null;
+            $snippet = $resultsByUrl[$url]['snippet'] ?? null;
+            $citations[] = new Citation(
+                sourceType: CitationSourceType::Url,
+                source: $url,
+                sourceText: is_string($snippet) ? $snippet : null,
+                sourceTitle: is_string($title) ? $title : null,
+                additionalContent: ['citationIndex' => $index + 1],
+            );
+        }
+
+        return $citations;
     }
 
     /**

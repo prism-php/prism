@@ -5,9 +5,11 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Enums\Citations\CitationSourceType;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
@@ -54,6 +56,11 @@ it('can generate text with a basic stream', function (): void {
         ->and($lastEvent->usage->promptTokens)->toBe(4)
         ->and($lastEvent->usage->completionTokens)->toBe(97)
         ->and($lastEvent->finishReason)->toBe(FinishReason::Stop)
+        ->and($lastEvent->citations)->toHaveCount(1)
+        ->and($lastEvent->citations[0]->outputText)->toBe($text)
+        ->and($lastEvent->citations[0]->citations)->toHaveCount(17)
+        ->and($lastEvent->citations[0]->citations[0]->source)->toBe('https://www.simpplr.com/glossary/ai-assistant/')
+        ->and(collect($events)->whereInstanceOf(CitationEvent::class))->toHaveCount(17)
         ->and(collect($events)->whereInstanceOf(StreamEndEvent::class))->toHaveCount(1)
         ->and(collect($events)->whereInstanceOf(StepStartEvent::class))->toHaveCount(1)
         ->and(collect($events)->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
@@ -102,6 +109,62 @@ function perplexityStream(): Collection
         ->withPrompt('Who are you?')
         ->asStream(), false));
 }
+
+it('uses the latest citation list and joins source details by URL', function (): void {
+    $first = 'https://sources.example/first';
+    $second = 'https://sources.example/second';
+    $text = 'First [1], second [2].';
+    Http::fake([
+        '*' => Http::response(perplexityStreamSse(
+            [...perplexityStreamChunk($text), 'citations' => [$first]],
+            [...perplexityStreamChunk('', 'stop'), 'citations' => [$first, $second]],
+            [
+                ...perplexityStreamChunk('', 'stop', 'chat.completion.done'),
+                'citations' => [$first, $second],
+                'search_results' => [
+                    ['url' => $second, 'title' => 'Second result', 'snippet' => 'Second excerpt'],
+                    ['url' => $first, 'title' => 'First result'],
+                ],
+            ],
+        ), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $events = perplexityStream();
+    $citationEvents = $events->whereInstanceOf(CitationEvent::class)->values();
+    $textComplete = $events->whereInstanceOf(TextCompleteEvent::class)->sole();
+    $end = $events->whereInstanceOf(StreamEndEvent::class)->sole();
+
+    expect($citationEvents)->toHaveCount(2)
+        ->and($citationEvents[0]->messageId)->toBe($textComplete->messageId)
+        ->and($citationEvents[0]->citation->sourceType)->toBe(CitationSourceType::Url)
+        ->and($citationEvents[0]->citation->source)->toBe($first)
+        ->and($citationEvents[0]->citation->sourceTitle)->toBe('First result')
+        ->and($citationEvents[0]->citation->additionalContent)->toBe(['citationIndex' => 1])
+        ->and($citationEvents[1]->citation->source)->toBe($second)
+        ->and($citationEvents[1]->citation->sourceTitle)->toBe('Second result')
+        ->and($citationEvents[1]->citation->sourceText)->toBe('Second excerpt')
+        ->and($citationEvents[1]->citation->additionalContent)->toBe(['citationIndex' => 2])
+        ->and($end->citations[0]->outputText)->toBe($text)
+        ->and($end->citations[0]->citations)->toBe($citationEvents->pluck('citation')->all());
+});
+
+it('uses search result positions when there is no explicit citation list', function (): void {
+    Http::fake([
+        '*' => Http::response(perplexityStreamSse([
+            ...perplexityStreamChunk('According to [2].', 'stop'),
+            'search_results' => [
+                ['title' => 'No URL'],
+                ['url' => 'https://sources.example/second', 'title' => 'Second result'],
+            ],
+        ]), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $events = perplexityStream();
+    $citation = $events->whereInstanceOf(CitationEvent::class)->sole()->citation;
+
+    expect($citation->source)->toBe('https://sources.example/second')
+        ->and($citation->additionalContent)->toBe(['citationIndex' => 2]);
+});
 
 it('ends the stream once when more than one chunk carries a finish reason', function (): void {
     Http::fake([
