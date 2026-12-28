@@ -52,7 +52,7 @@ catch (PrismRateLimitedException $e) {
 
 ### Reading the provider's error response
 
-When the rate limit comes from an HTTP 429 response, `getPrevious()` returns the original `Illuminate\Http\Client\RequestException`, so you can read the provider's response body and headers.
+When the rate limit comes from an HTTP 429 response, `getPrevious()` returns the original `Illuminate\Http\Client\RequestException`, so you can read the provider's response body and headers. For a streamed request, read that body with `response->json()` rather than `response->body()`, which can come back empty; OpenRouter's streamed error body isn't available either way.
 
 This matters for OpenAI, which also answers with a 429 when your account has run out of credit. The body tells the two apart: its `error.code` is `insufficient_quota` instead of `rate_limit_exceeded`. Waiting and retrying will not fix an exhausted quota.
 
