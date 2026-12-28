@@ -1723,49 +1723,78 @@ function g392pGeminiWireMispairs(array $history): bool
 }
 
 /**
- * Whether the results a resume adds to the newest step would reach another call
- * on Gemini's wire. They go directly behind the step, before a reply that
- * stands there, so a result stored behind that reply comes after them. The
- * results of a tool are put in the order of its calls only where each tells its
- * call: one with an empty id does so by its arguments. Where those are not the
- * call's own, the order stays, and an added result can stand at the place of
- * another call. Nothing may run then.
+ * Whether the results of the newest step, with those a resume adds, would reach
+ * another call on Gemini's wire. For each tool, gated or not:
+ *
+ * - directly behind the step, in the order of its calls, stand the added results,
+ *   the ones stored there, and the ones stored behind a reply that are moved
+ *   there;
+ * - a result behind a reply is not moved where the first decision about its call
+ *   is a no, or where its id is empty or that of another call too and its
+ *   arguments are not the call's own;
+ * - all of them are put in the order of the calls, unless one has an empty id and
+ *   arguments that are not its call's own: that one does not tell its call.
+ *
+ * A result with an id must then stand at the place of its call. Two examples are
+ * the seeds 324429207 (gated tool) and 657675969 (free tool).
  *
  * @param  list<mixed>  $history  one whose newest step repeats no call id
  */
 function g392pGeminiPlacesMispair(array $history): bool
 {
     $at = g392pLastToolStep($history);
-    $before = $behind = [];
+
+    if ($at < 0) {
+        return false;
+    }
+
+    $calls = $first = $behind = $results = [];
+    $uses = array_count_values(array_map(fn (ToolCall $c): string => $c->id, array_merge(...array_column(g392pSteps($history), 'calls'))));
     $isBehind = false;
 
-    foreach ($at < 0 ? [] : array_slice($history, $at + 1) as $message) {
-        if (! $message instanceof ToolResultMessage) {
-            $isBehind = true;
-        } elseif ($isBehind) {
-            $behind = [...$behind, ...$message->toolResults];
-        } else {
-            $before = [...$before, ...$message->toolResults];
+    foreach ($history as $message) {
+        foreach ($message instanceof ToolResultMessage ? $message->toolApprovalResponses : [] as $response) {
+            $first[] = $response;
         }
     }
 
-    foreach ($at < 0 ? [] : G392P_GATED as $tool) {
-        $calls = array_values(array_filter($history[$at]->toolCalls, fn (ToolCall $c): bool => $c->name === $tool));
-        $ofTool = fn (array $results): array => array_values(array_filter($results, fn (ToolResult $r): bool => $r->toolName === $tool));
-        $later = $ofTool($behind);
-        $unnamed = array_filter([...$ofTool($before), ...$later], fn (ToolResult $r): bool => $r->toolCallId === ''
-            && array_filter($calls, fn (ToolCall $c): bool => $c->id === '' && g392pSorted($c->arguments()) === g392pSorted($r->args)) === []);
+    foreach ($history[$at]->toolCalls as $call) {
+        $calls[$call->id] = $call;
+    }
 
-        if ($unnamed === []) {
-            continue;
+    foreach (array_slice($history, $at + 1) as $message) {
+        $isBehind = $isBehind || ! $message instanceof ToolResultMessage;
+
+        foreach ($message instanceof ToolResultMessage ? $message->toolResults : [] as $result) {
+            $results[$result->toolCallId] = $result;
+
+            if ($isBehind) {
+                $behind[$result->toolCallId] = true;
+            }
+        }
+    }
+
+    $fits = fn (string $id): bool => g392pSorted($calls[$id]->arguments()) === g392pSorted($results[$id]->args);
+    $isDenied = function (string $id) use ($history, $at, $first, $results): bool {
+        $asked = array_map(fn (ToolApprovalRequest $r): string => $r->approvalId, array_filter($history[$at]->toolApprovalRequests, fn (ToolApprovalRequest $r): bool => $r->toolCallId === $id));
+        $decision = array_values(array_filter($first, fn (ToolApprovalResponse $r): bool => in_array($r->approvalId, $asked, true)))[0] ?? null;
+
+        return $decision !== null && ! $decision->approved && $results[$id]->result !== ($decision->reason ?? G392P_DENIED);
+    };
+
+    foreach ([...G392P_GATED, ...G392P_UNGATED] as $tool) {
+        $places = array_map(strval(...), array_keys(array_filter($calls, fn (ToolCall $c): bool => $c->name === $tool)));
+        // A gated call without a result gets one, a free one does not.
+        $order = array_values(array_filter($places, fn (string $id): bool => isset($results[$id]) || g392pIsGated($tool)));
+
+        if (in_array('', $places, true) && isset($results['']) && ! $fits('')) {
+            $isLeft = fn (string $id): bool => isset($behind[$id]) && ($isDenied($id) || (($id === '' || $uses[$id] > 1) && ! $fits($id)));
+            $left = array_values(array_filter(array_map(strval(...), array_keys($behind)), fn (string $id): bool => in_array($id, $order, true) && $isLeft($id)));
+            $order = [...array_values(array_diff($order, $left)), ...$left];
         }
 
-        // Every call without a result behind the reply has its own before it.
-        $idsBehind = array_map(fn (ToolResult $r): string => $r->toolCallId, $later);
-        $order = [...array_values(array_diff(array_map(fn (ToolCall $c): string => $c->id, $calls), $idsBehind)), ...$idsBehind];
-
         foreach ($order as $place => $id) {
-            if ($id !== '' && ($calls[$place] ?? null)?->id !== $id) {
+            if ($id !== '' && $places[$place] !== $id) {
                 return true;
             }
         }
