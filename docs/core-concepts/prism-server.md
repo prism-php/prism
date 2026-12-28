@@ -73,6 +73,10 @@ To get a list of all registered Prism models:
 curl "http://your-app.com/prism/openai/v1/models"
 ```
 
+### Errors
+
+When a request fails, callers get a 500 response with a general message. The original exception goes to your application's exception handler, so check your logs for the provider's error.
+
 ## Integration with Open WebUI
 
 Prism Server works seamlessly with OpenAI-compatible chat interfaces like [Open WebUI](https://openwebui.com). Here's an example Docker Compose configuration:

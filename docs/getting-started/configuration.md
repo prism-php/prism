@@ -88,6 +88,10 @@ PROVIDER_URL=https://custom-endpoint.com
 > [!NOTE]
 > Remember to always refer to your chosen provider's documentation pages for the most up-to-date configuration options and requirements specific to that provider.
 
+## Redirects
+
+Prism only follows a redirect from a provider when it stays on the same scheme, host and port. A redirect anywhere else throws a `PrismException`, so your API key and prompt never reach the other host. If you use a gateway that redirects, set `url` to the final address.
+
 ## Overriding config in your code
 
 You can override config in your code in two ways:

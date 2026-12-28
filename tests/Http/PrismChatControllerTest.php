@@ -2,10 +2,15 @@
 
 namespace Tests\Http;
 
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Mockery;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\PrismServer;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
@@ -231,6 +236,44 @@ it('handles missing prism', function (): void {
     $response->assertServerError();
     expect($response->json('error.message'))
         ->toBe('Prism "nyx" is not registered with PrismServer');
+});
+
+it('hides provider error details from the caller and reports the exception', function (): void {
+    Exceptions::fake();
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::response([
+        'error' => ['type' => 'authentication_error', 'message' => 'internal provider detail'],
+    ], 401)]);
+
+    PrismServer::register(
+        'nyx',
+        fn () => Prism::text()->using(Provider::Anthropic, 'claude', ['api_key' => 'secret'])
+    );
+
+    /** @var TestResponse */
+    $response = $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'nyx',
+        'messages' => [['role' => 'user', 'content' => 'Who are you?']],
+    ]);
+
+    $response->assertServerError()->assertExactJson([
+        'error' => ['message' => 'The server had an error while processing your request.'],
+    ]);
+
+    Exceptions::assertReported(
+        fn (PrismException $e): bool => str_contains($e->getMessage(), 'internal provider detail')
+    );
+});
+
+it('does not report a request for an unregistered model', function (): void {
+    Exceptions::fake();
+
+    $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'nyx',
+        'messages' => [['role' => 'user', 'content' => 'Who are you?']],
+    ])->assertServerError();
+
+    Exceptions::assertNothingReported();
 });
 
 it('handles multimodal messages with image URL', function (): void {
