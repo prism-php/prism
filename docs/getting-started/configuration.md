@@ -117,3 +117,6 @@ $response = Prism::text()
     ->withPrompt('Explain quantum computing.')
     ->asText();
 ```
+
+> [!WARNING]
+> Overrides are merged with your config, so if you only pass a `url`, Prism sends your configured API key to it. Never build that URL from user input, and pass an `api_key` along with it when the host needs a different key.
