@@ -18,10 +18,12 @@ use Prism\Prism\Providers\Mistral\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Mistral\Maps\MessageMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
+use Prism\Prism\Streaming\ToolCallPieces;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -70,7 +72,7 @@ class Structured
 
         $data = $response->json();
 
-        if ($this->mapFinishReason($data) === FinishReason::ToolCalls) {
+        if (ToolCallPieces::endWith($this->mapFinishReason($data), data_get($data, 'choices.0.message.tool_calls'))) {
             return $this->handleToolCalls($data, $request, $response);
         }
 
@@ -102,11 +104,11 @@ class Structured
      */
     protected function handleToolCalls(array $data, Request $request, ClientResponse $clientResponse): StructuredResponse
     {
-        $toolCalls = $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', []));
+        $toolCalls = ToolCallIds::receivedOnChat($this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages(), ToolCallIds::mistralId(...));
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
         $request->addMessage(new AssistantMessage(
             $this->extractText(data_get($data, 'choices.0.message', [])),
@@ -173,14 +175,14 @@ class Structured
     ): void {
         $this->responseBuilder->addStep(new Step(
             text: $this->extractText(data_get($data, 'choices.0.message', [])),
-            finishReason: $this->mapFinishReason($data),
+            finishReason: $toolCalls === [] ? $this->mapFinishReason($data) : FinishReason::ToolCalls,
             usage: $this->mapUsage($data),
             meta: new Meta(
                 id: data_get($data, 'id'),
                 model: data_get($data, 'model'),
                 rateLimits: $this->processRateLimits($clientResponse),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: $this->extractThinking(data_get($data, 'choices.0.message', [])),
             toolCalls: $toolCalls,
@@ -237,8 +239,8 @@ class Structured
         }
 
         return array_map(fn ($toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
-            name: data_get($toolCall, 'function.name'),
+            id: ToolCallIds::receivedId(data_get($toolCall, 'id')),
+            name: ToolCallIds::receivedName(data_get($toolCall, 'function.name')),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);
     }

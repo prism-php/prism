@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
@@ -37,6 +38,8 @@ use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -48,6 +51,7 @@ use Throwable;
 class Stream
 {
     use CallsTools, MapsFinishReason, MapsUsage, ProcessRateLimits, ValidatesResponse;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     protected StreamState $state;
@@ -124,6 +128,19 @@ class Stream
 
             $this->captureStepUsage($data);
 
+            // An error ends the reply: of what comes after it, only usage counts.
+            if ($stepFinishReason === FinishReason::Error) {
+                continue;
+            }
+
+            if (($error = $this->streamErrorEvent($data['error'] ?? null)) instanceof ErrorEvent) {
+                yield $error;
+
+                $stepFinishReason = FinishReason::Error;
+
+                continue;
+            }
+
             $streamContent = $this->extractStreamContent($data);
             $thinkingContent = $streamContent['thinking'];
             $textContent = $streamContent['text'];
@@ -184,7 +201,7 @@ class Stream
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
             }
 
-            if ($this->mapFinishReason($data) === FinishReason::ToolCalls) {
+            if (ToolCallPieces::endWith($this->mapFinishReason($data), $toolCalls)) {
                 yield from $this->completeOpenBlocks();
 
                 yield from $this->drainStepUsage($response);
@@ -209,6 +226,7 @@ class Stream
         yield from $this->completeOpenBlocks();
 
         $this->recordStepUsage();
+        $stepFinishReason ??= yield from $this->otherChoicesOnly('Mistral');
         $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
         $this->state->markStepFinished();
         yield new StepFinishEvent(
@@ -288,7 +306,7 @@ class Stream
         }
 
         try {
-            return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            return $this->firstChoice(json_decode($line, true, flags: JSON_THROW_ON_ERROR), 'Mistral');
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('Mistral', $e))->withStreamFailureUsage($this->streamFailureUsage());
         }
@@ -303,12 +321,12 @@ class Stream
     {
         $parts = data_get($data, 'choices.0.delta.tool_calls', []);
 
-        foreach ($parts as $position => $part) {
-            $index = data_get($part, 'index', $position);
+        foreach ($parts as $part) {
+            $index = ToolCallPieces::place($toolCalls, $part, 'Mistral');
             $toolCalls[$index]['id'] = ToolCallId::remember($toolCalls[$index]['id'] ?? null, data_get($part, 'id'));
             if (isset($part['function'])) {
-                if (isset($part['function']['name'])) {
-                    $toolCalls[$index]['name'] = $part['function']['name'];
+                if ($name = data_get($part, 'function.name')) {
+                    $toolCalls[$index]['name'] = $name;
                 }
                 $toolCalls[$index]['arguments'] = ToolCall::appendArgumentFragment($toolCalls[$index]['arguments'] ?? '', data_get($part, 'function.arguments'));
             }
@@ -327,7 +345,7 @@ class Stream
         array $toolCalls,
         int $depth
     ): Generator {
-        $mappedToolCalls = $this->mapToolCalls($toolCalls);
+        $mappedToolCalls = ToolCallIds::receivedOnChat($this->mapToolCalls($toolCalls), $request->messages(), ToolCallIds::mistralId(...));
 
         foreach ($mappedToolCalls as $toolCall) {
             yield new ToolCallEvent(
@@ -340,7 +358,7 @@ class Stream
 
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream
@@ -393,12 +411,8 @@ class Stream
                 }
 
                 return new ToolCall(
-                    ToolCallId::resolve(
-                        data_get($toolCall, 'id'), 'mistral',
-                        static fn (): string => substr(EventID::generate('mistral'), -9),
-                        '/\A[a-zA-Z0-9]{9}\z/D',
-                    ),
-                    data_get($toolCall, 'name'),
+                    ToolCallIds::receivedId(data_get($toolCall, 'id')),
+                    ToolCallIds::receivedName(data_get($toolCall, 'name')),
                     $arguments,
                 );
             })

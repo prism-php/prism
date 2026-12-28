@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\XAI\Maps;
 use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -72,7 +73,7 @@ class MessageMap
         foreach ($message->toolResults as $toolResult) {
             $this->mappedMessages[] = [
                 'role' => 'tool',
-                'tool_call_id' => $toolResult->toolCallId,
+                'tool_call_id' => ToolCallIds::sent($toolResult->toolCallId),
                 'content' => $toolResult->result,
             ];
         }
@@ -96,7 +97,7 @@ class MessageMap
     protected function mapAssistantMessage(AssistantMessage $message): void
     {
         $toolCalls = array_map(fn (ToolCall $toolCall): array => [
-            'id' => $toolCall->id,
+            'id' => ToolCallIds::sent($toolCall->id),
             'type' => 'function',
             'function' => [
                 'name' => $toolCall->name,

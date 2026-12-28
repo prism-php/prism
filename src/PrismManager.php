@@ -29,6 +29,8 @@ use Prism\Prism\Providers\VoyageAI\VoyageAI;
 use Prism\Prism\Providers\XAI\XAI;
 use Prism\Prism\Providers\Z\Z;
 use Prism\Prism\Support\PerCallUrl;
+use Prism\Prism\Support\ProviderKey;
+use SensitiveParameter;
 
 class PrismManager
 {
@@ -86,7 +88,7 @@ class PrismManager
      *
      * @throws InvalidArgumentException
      */
-    public function resolve(ProviderEnum|string $name, array $providerConfig = []): Provider
+    public function resolve(ProviderEnum|string $name, #[SensitiveParameter] array $providerConfig = []): Provider
     {
         $name = $this->resolveName($name);
 
@@ -109,6 +111,8 @@ class PrismManager
         if (isset($this->customCreators[$name])) {
             return $this->callCustomCreator($name, $config);
         }
+
+        $config = $this->withCleanKeys($config);
 
         $factory = sprintf('create%sProvider', ucfirst($name));
 
@@ -289,12 +293,12 @@ class PrismManager
      *
      * @throws InvalidArgumentException
      */
-    protected function createCompatibleProvider(string $key, array $entry, array $overrides): OpenAI
+    protected function createCompatibleProvider(string $key, #[SensitiveParameter] array $entry, #[SensitiveParameter] array $overrides): OpenAI
     {
         $this->assertUrlIsClean($entry['url'] ?? null);
         $this->assertUrlIsClean($overrides['url'] ?? null);
 
-        $config = $this->mergeConfig($entry, $overrides);
+        $config = $this->withCleanKeys($this->mergeConfig($entry, $overrides));
 
         $url = $config['url'] ?? null;
 
@@ -411,6 +415,23 @@ class PrismManager
         foreach (self::CREDENTIAL_KEYS as $key) {
             if (! array_key_exists($key, $overrides)) {
                 unset($config[$key]);
+            }
+        }
+
+        return $config;
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     *
+     * @throws InvalidArgumentException
+     */
+    protected function withCleanKeys(#[SensitiveParameter] array $config): array
+    {
+        foreach (['api_key', 'access_token'] as $field) {
+            if (is_string($config[$field] ?? null)) {
+                $config[$field] = ProviderKey::clean($config[$field], $field);
             }
         }
 

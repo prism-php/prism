@@ -64,7 +64,7 @@ it('does not run a client-executed tool when an approved call is replayed', func
         ->withTools([$tool])
         ->withMessages([
             new UserMessage('go'),
-            new AssistantMessage('', [new ToolCall('call_1', 'hand_back', ['target' => 'x'])], [], [new ToolApprovalRequest('apr_1', 'call_1')]),
+            new AssistantMessage('', [new ToolCall('call_1', 'hand_back', ['target' => 'x'], 'call_1')], [], [new ToolApprovalRequest('apr_1', 'call_1')]),
             new ToolResultMessage([], [new ToolApprovalResponse('apr_1', true)]),
         ])
         ->asText();

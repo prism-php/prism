@@ -6,6 +6,8 @@ namespace Prism\Prism\Providers\OpenAI\Support;
 
 use Illuminate\Support\Arr;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\ValueObjects\ToolCall;
 
 class OutputItems
 {
@@ -128,6 +130,85 @@ class OutputItems
         }
 
         return false;
+    }
+
+    /**
+     * A completed response has finished calls. One that says it is not finished
+     * can lack arguments, so no call of the response runs. A status left out
+     * says nothing.
+     *
+     * @param  array<array-key, mixed>  $output
+     *
+     * @throws PrismException
+     */
+    public static function refuseUnfinishedCalls(array $output): void
+    {
+        foreach ($output as $item) {
+            if (is_array($item) && ($item['type'] ?? null) === 'function_call' && ($item['status'] ?? 'completed') !== 'completed') {
+                throw new PrismException('OpenAI: the completed response holds a function call that is not finished, so none of its calls ran.');
+            }
+        }
+    }
+
+    /**
+     * A response that leaves its status out gives its calls only when a
+     * completed call is the last item. Otherwise they are not left out without
+     * a sign, unless the model declined or stopped at the token limit.
+     *
+     * @param  array<string, mixed>  $response
+     *
+     * @throws PrismException
+     */
+    public static function refuseLostCalls(array $response, FinishReason $finishReason): void
+    {
+        $says = ($response['status'] ?? null) !== null || in_array($finishReason, [FinishReason::ToolCalls, FinishReason::Refusal], true) || self::namesTokenLimit($response);
+
+        if (! $says && is_array($response['output'] ?? null) && self::hasFunctionCall($response['output'])) {
+            throw new PrismException('OpenAI: the response leaves its status out and does not end with a completed function call, so none of its calls ran.');
+        }
+    }
+
+    /**
+     * Whether a response that ends as completed says it stopped at the token limit.
+     *
+     * @param  array<string, mixed>  $response
+     */
+    public static function namesTokenLimit(array $response): bool
+    {
+        return ($response['status'] ?? 'completed') === 'completed' && data_get($response, 'incomplete_details.reason') === 'max_output_tokens';
+    }
+
+    /**
+     * The arguments of the last call of a response that ended early. When none
+     * arrived they may have been lost, so they are unusable and not none.
+     */
+    public static function argumentsOfCutOffCall(mixed $arguments): mixed
+    {
+        return $arguments === null || $arguments === '' ? ToolCall::appendArgumentFragment('', false) : $arguments;
+    }
+
+    /**
+     * Whether a response with this status can still change: it names one, and
+     * not one of the three a response ends with.
+     */
+    public static function isUnfinished(mixed $status): bool
+    {
+        return $status !== null && ! in_array($status, ['completed', 'incomplete', 'failed'], true);
+    }
+
+    /**
+     * A response that is not finished and holds a function call is refused
+     * before anything runs.
+     *
+     * @param  array<string, mixed>  $response
+     *
+     * @throws PrismException
+     */
+    public static function refuseUnfinishedReply(array $response): void
+    {
+        if (self::isUnfinished($response['status'] ?? null) && is_array($response['output'] ?? null) && self::hasFunctionCall($response['output'])) {
+            throw new PrismException('OpenAI: the response is not finished and holds a function call, so none of its calls ran.');
+        }
     }
 
     /**

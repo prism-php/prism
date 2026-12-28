@@ -10,6 +10,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
@@ -33,9 +34,12 @@ use Prism\Prism\Streaming\Events\TextCompleteEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
+use Prism\Prism\Streaming\RepeatedToolCall;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -47,6 +51,7 @@ use Throwable;
 class Stream
 {
     use CallsTools, MapsUsage, ProcessRateLimits, ValidateResponse;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     protected StreamState $state;
@@ -165,7 +170,7 @@ class Stream
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
             }
 
-            if ($this->mapFinishReason($data) === FinishReason::ToolCalls) {
+            if (ToolCallPieces::endWith($this->mapFinishReason($data), $toolCalls)) {
                 yield from $this->completeText();
 
                 yield from $this->drainStepUsage($response);
@@ -191,6 +196,7 @@ class Stream
         yield from $this->completeText();
 
         $this->recordStepUsage();
+        $stepFinishReason ??= yield from $this->otherChoicesOnly('Groq');
         $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
 
         // Emit step finish before stream end
@@ -254,14 +260,14 @@ class Stream
             return null;
         }
 
-        $line = trim(substr($line, strlen('data: ')));
+        $line = trim(substr($line, strlen('data:')));
 
         if ($line === '' || $line === '[DONE]') {
             return null;
         }
 
         try {
-            return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            return $this->firstChoice(json_decode($line, true, flags: JSON_THROW_ON_ERROR), 'Groq');
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('Groq', $e))->withStreamFailureUsage($this->streamFailureUsage());
         }
@@ -274,14 +280,13 @@ class Stream
      */
     protected function extractToolCalls(array $data, array $toolCalls): array
     {
-        foreach (data_get($data, 'choices.0.delta.tool_calls') ?? [] as $position => $toolCall) {
-            // Each chunk carries only the deltas that changed, so the position in this chunk
-            // is not the call's identity: Groq sends the call's own index in the delta.
-            $index = data_get($toolCall, 'index', $position);
+        foreach (data_get($data, 'choices.0.delta.tool_calls') ?? [] as $toolCall) {
+            // A position in a chunk is not a call's identity: each piece goes to the one
+            // call its index or id names, or the stream fails.
+            $index = ToolCallPieces::place($toolCalls, $toolCall, 'Groq');
 
             if ($name = data_get($toolCall, 'function.name')) {
                 $toolCalls[$index]['name'] = $name;
-                $toolCalls[$index]['arguments'] = '';
             }
             $toolCalls[$index]['id'] = ToolCallId::remember($toolCalls[$index]['id'] ?? null, data_get($toolCall, 'id'));
 
@@ -291,7 +296,7 @@ class Stream
                 if (! isset($toolCalls[$index]['arguments'])) {
                     $toolCalls[$index]['arguments'] = '';
                 }
-                $toolCalls[$index]['arguments'] = ToolCall::appendArgumentFragment($toolCalls[$index]['arguments'], $arguments);
+                $toolCalls[$index]['arguments'] = RepeatedToolCall::arguments($toolCalls[$index]['arguments'], data_get($toolCall, 'function.name'), $arguments);
             }
         }
 
@@ -308,7 +313,7 @@ class Stream
         array $toolCalls,
         int $depth
     ): Generator {
-        $mappedToolCalls = $this->mapToolCalls($toolCalls);
+        $mappedToolCalls = ToolCallIds::receivedOnChat($this->mapToolCalls($toolCalls), $request->messages());
 
         // Emit tool call events
         foreach ($mappedToolCalls as $toolCall) {
@@ -322,7 +327,7 @@ class Stream
 
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream
@@ -384,8 +389,8 @@ class Stream
                 }
 
                 return new ToolCall(
-                    ToolCallId::resolve(data_get($toolCall, 'id'), 'groq'),
-                    data_get($toolCall, 'name'),
+                    ToolCallIds::receivedId(data_get($toolCall, 'id')),
+                    ToolCallIds::receivedName(data_get($toolCall, 'name')),
                     $arguments,
                 );
             })

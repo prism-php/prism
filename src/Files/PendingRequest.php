@@ -8,6 +8,7 @@ use Illuminate\Http\Client\RequestException;
 use Prism\Prism\Concerns\ConfiguresClient;
 use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Support\ConnectionErrors;
 
 class PendingRequest
 {
@@ -20,7 +21,7 @@ class PendingRequest
         $request = $this->toUploadRequest($content, $filename, $mimeType);
 
         try {
-            return $this->provider->uploadFile($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileData => $this->provider->uploadFile($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }
@@ -31,7 +32,7 @@ class PendingRequest
         $request = $this->toListRequest($limit, $afterId, $beforeId);
 
         try {
-            return $this->provider->listFiles($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileListResult => $this->provider->listFiles($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }
@@ -42,7 +43,7 @@ class PendingRequest
         $request = $this->toGetMetadataRequest($fileId);
 
         try {
-            return $this->provider->getFileMetadata($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileData => $this->provider->getFileMetadata($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }
@@ -53,7 +54,7 @@ class PendingRequest
         $request = $this->toDeleteRequest($fileId);
 
         try {
-            return $this->provider->deleteFile($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): DeleteFileResult => $this->provider->deleteFile($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }
@@ -64,7 +65,7 @@ class PendingRequest
         $request = $this->toDownloadRequest($fileId);
 
         try {
-            return $this->provider->downloadFile($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): string => $this->provider->downloadFile($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException('', $e);
         }

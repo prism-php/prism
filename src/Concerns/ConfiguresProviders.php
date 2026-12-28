@@ -20,7 +20,7 @@ trait ConfiguresProviders
     /**
      * @param  array<string, mixed>  $providerConfig
      */
-    public function using(string|ProviderEnum $provider, string|BackedEnum $model = '', array $providerConfig = []): self
+    public function using(string|ProviderEnum $provider, string|BackedEnum $model = '', #[\SensitiveParameter] array $providerConfig = []): self
     {
         $this->providerKey = is_string($provider) ? $provider : $provider->value;
 
@@ -37,7 +37,7 @@ trait ConfiguresProviders
     /**
      * @param  array<string, mixed>  $config
      */
-    public function usingProviderConfig(array $config): self
+    public function usingProviderConfig(#[\SensitiveParameter] array $config): self
     {
         $this->provider = resolve(PrismManager::class)->resolve($this->providerKey, $config);
 

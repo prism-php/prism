@@ -9,7 +9,9 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
+use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
@@ -19,6 +21,7 @@ use Prism\Prism\Providers\Gemini\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
 use Prism\Prism\Providers\Vertex\Concerns\CachesStablePrefix;
 use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
@@ -33,6 +36,7 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -45,6 +49,7 @@ class Stream
 {
     use CachesStablePrefix;
     use CallsTools;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     protected StreamState $state;
@@ -89,6 +94,10 @@ class Stream
             throw (new PrismException('Maximum tool call chain depth exceeded'))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
+        $stepFinishReason = null;
+        $failed = false;
+        $thinkingOpen = false;
+
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
             $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
 
@@ -117,12 +126,37 @@ class Stream
                 );
             }
 
+            // An error ends the reply: of what comes after it, only usage counts.
+            if ($failed) {
+                if (isset($data['usageMetadata'])) {
+                    $this->state->withUsage($this->extractUsage($data));
+                }
+
+                continue;
+            }
+
+            if (($error = $this->streamErrorEvent($data['error'] ?? null)) instanceof ErrorEvent) {
+                yield $error;
+
+                $failed = true;
+
+                if (isset($data['usageMetadata'])) {
+                    $this->state->withUsage($this->extractUsage($data));
+                }
+
+                continue;
+            }
+
             $this->state->withUsage($this->extractUsage($data));
+
+            if (is_string($reason = data_get($data, 'candidates.0.finishReason')) && $reason !== '') {
+                $stepFinishReason = $this->mapFinishReason($data);
+            }
 
             if ($this->hasToolCalls($data)) {
                 $existingIndices = array_keys($this->state->toolCalls());
 
-                $toolCalls = $this->extractToolCalls($data, $this->state->toolCalls());
+                $toolCalls = $this->extractToolCalls($data, $this->state->toolCalls(), $request->messages());
                 foreach ($toolCalls as $index => $toolCall) {
                     $this->state->addToolCall($index, $toolCall);
                 }
@@ -172,6 +206,8 @@ class Stream
                             delta: $thinkingContent,
                             reasoningId: $this->state->reasoningId()
                         );
+
+                        $thinkingOpen = true;
                     }
                 } elseif (isset($part['text']) && (! isset($part['thought']) || $part['thought'] === false)) {
                     $content = $part['text'];
@@ -219,6 +255,7 @@ class Stream
                     );
                 }
 
+                $thinkingOpen = false;
                 $this->state->withFinishReason($finishReason);
                 $this->state->withMetadata([
                     'grounding_metadata' => $this->extractGroundingMetadata($data),
@@ -226,7 +263,22 @@ class Stream
             }
         }
 
-        if ($this->state->hasToolCalls()) {
+        // Only a reply the server finished is acted on.
+        if (! $failed && ! $stepFinishReason instanceof FinishReason) {
+            yield $this->incompleteStreamEvent('Vertex');
+
+            $failed = true;
+        }
+
+        if ($failed) {
+            yield from $this->completeFailedBlocks($this->state, $thinkingOpen);
+
+            $this->state->withFinishReason(FinishReason::Error);
+        } elseif ($stepFinishReason instanceof FinishReason) {
+            $this->state->withFinishReason($stepFinishReason);
+        }
+
+        if ($this->state->hasToolCalls() && ! $failed && in_array($stepFinishReason, [FinishReason::Stop, FinishReason::ToolCalls], true)) {
             yield from $this->handleToolCalls($request, $depth);
 
             return;
@@ -237,6 +289,8 @@ class Stream
             id: EventID::generate(),
             timestamp: time(),
             usage: $this->state->usage(),
+            // Says that the calls already reported were not run.
+            finishReason: $failed || $this->state->hasToolCalls() ? $this->state->finishReason() : null,
         );
 
         yield $this->emitStreamEndEvent();
@@ -267,7 +321,7 @@ class Stream
             return null;
         }
 
-        $line = trim(substr($line, strlen('data: ')));
+        $line = trim(substr($line, strlen('data:')));
 
         if ($line === '' || $line === '[DONE]') {
             return null;
@@ -283,12 +337,14 @@ class Stream
     /**
      * @param  array<string, mixed>  $data
      * @param  array<int, array<string, mixed>>  $toolCalls
+     * @param  array<int, Message>  $history  the request's messages, whose ids a call's id must not repeat
      * @return array<int, array<string, mixed>>
      */
-    protected function extractToolCalls(array $data, array $toolCalls): array
+    protected function extractToolCalls(array $data, array $toolCalls, array $history = []): array
     {
         $parts = data_get($data, 'candidates.0.content.parts', []);
         $nextIndex = $toolCalls === [] ? 0 : max(array_keys($toolCalls)) + 1;
+        $held = ToolCallIds::held($history);
 
         foreach ($parts as $part) {
             if (isset($part['functionCall'])) {
@@ -297,7 +353,13 @@ class Stream
                 }
 
                 $toolCalls[$nextIndex] = [
-                    'id' => EventID::generate('vx'),
+                    // The provider's id when it gave a usable one no other call
+                    // of the response has, otherwise one minted for the call.
+                    'id' => ToolCallIds::received(
+                        [data_get($part, 'functionCall.id')],
+                        'vx',
+                        [...$held, ...array_values(array_filter(array_column($toolCalls, 'id'), is_string(...)))],
+                    )[0],
                     'name' => data_get($part, 'functionCall.name'),
                     'arguments' => data_get($part, 'functionCall.args', []),
                     'reasoningId' => $part['thoughtSignature'] ?? $this->currentThoughtSignature,
@@ -326,7 +388,7 @@ class Stream
 
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream
@@ -385,7 +447,7 @@ class Stream
 
         return new ToolCall(
             id: empty($toolCallData['id']) ? EventID::generate('vx') : $toolCallData['id'],
-            name: data_get($toolCallData, 'name', 'unknown'),
+            name: ToolCallIds::receivedName(data_get($toolCallData, 'name')),
             arguments: $arguments,
             reasoningId: data_get($toolCallData, 'reasoningId')
         );

@@ -6,9 +6,17 @@ namespace Prism\Prism\Providers\OpenAI\Maps;
 
 use Exception;
 use Prism\Prism\Contracts\Message;
-use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismDuplicateToolCallId;
+use Prism\Prism\Exceptions\PrismInvalidToolCallId;
+use Prism\Prism\Exceptions\PrismStoredContentRefused;
+use Prism\Prism\Exceptions\PrismUnresolvedToolResult;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Providers\OpenAI\Support\ResponsesEvent;
+use Prism\Prism\Support\CallsWithoutCallId;
+use Prism\Prism\Support\MessageFields;
 use Prism\Prism\Support\ReplayGuards;
+use Prism\Prism\Support\StoredCitations;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -23,15 +31,11 @@ class MessageMap
     /** @var array<int, mixed> */
     protected array $mappedMessages = [];
 
-    /**
-     * The function_calls of the latest assistant turn: the call each holds
-     * (by id), and the call_id it is sent under.
-     *
-     * @var list<array{holds: string, callId: string}>
-     */
-    protected array $turn = [];
+    /** @var array<int, list<?string>> per mapped function_call, the ids of the call it holds */
+    protected array $callNames = [];
 
-    protected bool $sawAssistant = false;
+    /** @var array<int, true> the places where an assistant message begins, one that sends no item too */
+    protected array $assistantBegins = [];
 
     /**
      * @param  array<int, Message>  $messages
@@ -39,11 +43,13 @@ class MessageMap
      */
     public function __construct(
         protected array $messages,
-        protected array $systemPrompts
+        protected array $systemPrompts,
+        protected bool $continuesStoredResponse = false,
+        protected bool $everyResultPairs = true,
     ) {
         $this->messages = array_merge(
             $this->systemPrompts,
-            $this->messages
+            CallsWithoutCallId::pairedByTheirOwnId($this->messages)
         );
     }
 
@@ -57,17 +63,125 @@ class MessageMap
             $this->messages
         );
 
-        self::refuseDuplicateCallIds($this->mappedMessages);
+        $this->refuseOutputsAnsweringNoCall($this->mappedMessages);
 
         return $this->mappedMessages;
     }
 
-    protected function mapMessage(Message $message): void
+    /**
+     * Refuses a reply that a request would refuse once it is stored, each of
+     * its calls with a result.
+     *
+     * @throws PrismStoredContentRefused
+     */
+    public static function refuseUnsendable(AssistantMessage $reply): void
     {
-        if (! $message instanceof ToolResultMessage && ! $message instanceof AssistantMessage) {
-            $this->turn = [];
+        $callId = fn (ToolCall $toolCall): string => $toolCall->resultId ?? $toolCall->id;
+        $results = new ToolResultMessage(array_values(array_map(
+            fn (ToolCall $toolCall): ToolResult => new ToolResult($toolCall->id, $toolCall->name, [], '', $callId($toolCall)),
+            $reply->toolCalls,
+        )));
+
+        ReplayGuards::refuseUnsendable($reply->toolCalls, $callId, fn (): array => (new self([$reply, $results], []))());
+    }
+
+    /**
+     * A function_call or function_call_output with no call_id is invalid, and
+     * two outputs for one function_call with no assistant message between them
+     * cannot be told apart: both refused,
+     * also when the request continues a stored response. A later function_call
+     * can use the call_id again once the one before it has its output. Otherwise
+     * an output answers the function_call sent before it under the same
+     * call_id: that is the only key on the wire, so it alone is judged. One
+     * whose call_id is that of no function_call sent before it answers
+     * nothing and is refused, unless the request continues a stored response
+     * (`previous_response_id`) and the output names no call of the request at
+     * all: then it answers a call the provider holds. Without
+     * $everyResultPairs only the ids are checked, and the provider decides.
+     *
+     * @param  array<int, mixed>  $items
+     *
+     * @throws PrismDuplicateToolCallId
+     * @throws PrismInvalidToolCallId
+     * @throws PrismUnresolvedToolResult
+     */
+    protected function refuseOutputsAnsweringNoCall(array $items): void
+    {
+        $usable = fn (mixed $name): bool => ! ToolCallIds::isEmpty($name);
+        $namesOf = fn (int $index, array $item): array => array_values(array_filter(
+            [$item['id'] ?? null, $item['call_id'] ?? null, ...($this->callNames[$index] ?? [])],
+            $usable,
+        ));
+        $everyName = [];
+
+        foreach ($items as $index => $item) {
+            if (is_array($item) && ($item['type'] ?? null) === 'function_call') {
+                foreach ($namesOf($index, $item) as $name) {
+                    $everyName[$name] = true;
+                }
+            }
         }
 
+        $sent = [];
+        $answered = $answeredHere = [];
+
+        foreach ($items as $index => $item) {
+            // As ReplayableMessages does it: two outputs compete only where no
+            // assistant message stands between them.
+            if (isset($this->assistantBegins[$index])) {
+                $answeredHere = [];
+            }
+
+            $type = is_array($item) ? ($item['type'] ?? null) : null;
+
+            if ($type !== 'function_call' && $type !== 'function_call_output') {
+                continue;
+            }
+
+            $callId = $item['call_id'] ?? null;
+
+            if (! $usable($callId)) {
+                throw new PrismInvalidToolCallId;
+            }
+
+            if (! $this->everyResultPairs) {
+                continue;
+            }
+
+            if ($type === 'function_call') {
+                if (isset($sent[$callId]) && ! isset($answered[$callId])) {
+                    throw new PrismDuplicateToolCallId;
+                }
+
+                unset($answered[$callId]);
+                $sent[$callId] = [...$sent[$callId] ?? [], ...$namesOf($index, $item)];
+
+                continue;
+            }
+
+            // Its call was cut away with the start of the conversation.
+            if ($sent === []) {
+                continue;
+            }
+
+            if (isset($answeredHere[$callId])) {
+                throw new PrismDuplicateToolCallId;
+            }
+
+            $answered[$callId] = $answeredHere[$callId] = true;
+
+            if (isset($sent[$callId])) {
+                continue;
+            }
+
+            if (! $this->continuesStoredResponse || isset($everyName[$callId])) {
+                throw new PrismUnresolvedToolResult;
+            }
+        }
+    }
+
+    protected function mapMessage(Message $message): void
+    {
         match ($message::class) {
             UserMessage::class => $this->mapUserMessage($message),
             AssistantMessage::class => $this->mapAssistantMessage($message),
@@ -98,51 +212,26 @@ class MessageMap
 
             $this->mappedMessages[] = [
                 'type' => 'function_call_output',
-                'call_id' => $this->resultCallId($toolResult),
+                'call_id' => $toolResult->toolCallResultId,
                 'output' => $output,
             ];
         }
     }
 
-    /**
-     * The call_id a result is sent under: that of the one function_call of
-     * the turn it answers holding its call, never another call's. A result
-     * opening the request, before any assistant turn, answers a call the
-     * server holds (`previous_response_id`) and goes under its own result id.
-     *
-     * @throws PrismException `unresolved_tool_result`
-     */
-    protected function resultCallId(ToolResult $toolResult): string
-    {
-        if (! $this->sawAssistant) {
-            return $toolResult->toolCallResultId ?? $toolResult->toolCallId;
-        }
-
-        $held = array_values(array_filter(
-            $this->turn,
-            fn (array $entry): bool => $entry['holds'] === $toolResult->toolCallId,
-        ));
-
-        if (count($held) !== 1
-            || ($toolResult->toolCallResultId !== null && $toolResult->toolCallResultId !== $held[0]['callId'])) {
-            throw PrismException::unresolvedToolResult();
-        }
-
-        return $held[0]['callId'];
-    }
-
     protected function mapUserMessage(UserMessage $message): void
     {
-        // Attributes go beside role and content and never over them; the ones
-        // that would set either are refused before anything is mapped.
-        $this->mappedMessages[] = [
+        $mapped = [
             'role' => 'user',
             'content' => [
                 ['type' => 'input_text', 'text' => $message->text()],
                 ...self::mapImageParts($message->images()),
                 ...self::mapDocumentParts($message->documents()),
             ],
-        ] + $message->additionalAttributes;
+        ];
+
+        // The message's own attributes go with it, but never as a field the
+        // mapping writes or one that says what the item is, in any spelling.
+        $this->mappedMessages[] = [...$mapped, ...MessageFields::without($message->additionalAttributes, array_keys($mapped))];
     }
 
     /**
@@ -165,8 +254,8 @@ class MessageMap
 
     protected function mapAssistantMessage(AssistantMessage $message): void
     {
-        $this->turn = [];
-        $this->sawAssistant = true;
+        $this->assistantBegins[count($this->mappedMessages)] = true;
+
         $outputItems = $message->additionalContent['output_items'] ?? null;
 
         if (is_array($outputItems) && $outputItems !== []) {
@@ -191,7 +280,16 @@ class MessageMap
                 }
 
                 foreach ($toolCalls as $toolCall) {
-                    $this->appendFunctionCall($toolCall);
+                    $this->callNames[count($this->mappedMessages)] = [$toolCall->id, $toolCall->resultId];
+                    $this->mappedMessages[] = [
+                        // An item id is optional: only the provider's own is sent, not a
+                        // call_id in its place or one made here for a streamed call.
+                        ...($toolCall->id === $toolCall->resultId || str_starts_with($toolCall->id, 'openai_') ? [] : ['id' => $toolCall->id]),
+                        'call_id' => $toolCall->resultId,
+                        'type' => 'function_call',
+                        'name' => $toolCall->name,
+                        'arguments' => $toolCall->argumentsAsJson(),
+                    ];
                 }
             }
         }
@@ -207,8 +305,10 @@ class MessageMap
                 ],
             ];
 
-            if (isset($message->additionalContent['citations'])) {
-                $mappedMessage['content'][0]['annotations'] = CitationsMapper::mapToOpenAI($message->additionalContent['citations'][0])['annotations'];
+            $citations = StoredCitations::of($message);
+
+            if ($citations !== []) {
+                $mappedMessage['content'][0]['annotations'] = CitationsMapper::mapToOpenAI($citations[0])['annotations'];
             }
 
             $this->mappedMessages[] = $mappedMessage;
@@ -216,151 +316,119 @@ class MessageMap
     }
 
     /**
-     * A function_call for a call Prism sends itself. A call with no result id
-     * (a stream or Chat Completions call) goes under its own id as the call_id
-     * and carries no item id: its id is not a Responses item id.
-     */
-    protected function appendFunctionCall(ToolCall $toolCall): void
-    {
-        $callId = $toolCall->resultId ?? $toolCall->id;
-
-        $this->mappedMessages[] = [
-            ...$toolCall->resultId !== null ? ['id' => $toolCall->id] : [],
-            'call_id' => $callId,
-            'type' => 'function_call',
-            'name' => $toolCall->name,
-            'arguments' => $toolCall->argumentsAsJson(),
-        ];
-
-        $this->turn[] = ['holds' => $toolCall->id, 'callId' => $callId];
-    }
-
-    /**
-     * Stored output items, as stored, then every call of the turn they do not
-     * hold, so every output that follows has its function_call.
-     *
-     * A stored function_call holds a call only when it IS that call: the call
-     * id it is sent under (the call's result id, or its id when it has none),
-     * the same name and the same arguments. One that holds none of the turn's
-     * calls is a call no result was checked against and is refused; one that
-     * only shares a call's call_id is a duplicate.
-     *
      * @param  array<array-key, mixed>  $outputItems
      * @param  array<array-key, ToolCall>  $toolCalls  the message's calls, whose arguments are already checked
-     *
-     * @throws PrismException `unreplayable_stored_content`, `invalid_tool_call_id`, `duplicate_tool_call_id`
      */
     protected function mapOutputItems(array $outputItems, array $toolCalls = []): void
     {
-        ReplayGuards::refuseAmbiguousStoredContent($outputItems);
+        $held = self::pairFunctionCalls($outputItems, $toolCalls);
 
-        $replayed = [];
-        $unclaimed = [];
+        foreach ($outputItems as $key => $item) {
+            if (OutputItems::isReplayable($item)) {
+                /** @var array<string, mixed> $item */
+                $item = OutputItems::normalize($item);
 
-        foreach ($outputItems as $item) {
+                // The provider's own message, so the assistant's: a request has to say it.
+                if ($item['type'] === 'message') {
+                    $item['role'] ??= 'assistant';
+                }
+
+                // The arguments go out as the call's own, the same replay every
+                // other path sends (unusable arguments as none), never as the
+                // stored text: what was compared is what is sent.
+                if (isset($held[$key])) {
+                    $item['arguments'] = $held[$key]->replayableArgumentsText();
+                    $this->callNames[count($this->mappedMessages)] = [$held[$key]->id, $held[$key]->resultId];
+                }
+
+                $this->mappedMessages[] = $item;
+            }
+        }
+    }
+
+    /**
+     * The stored items are sent in place of the turn's calls, so each stored
+     * function_call must BE one of those calls: the call's call_id, tool name
+     * and arguments (as they would be sent), with no two items claiming one
+     * call. Results pair by call_id, so an item sharing only an item id holds
+     * no call. (The item id itself is the provider's reference and may arrive
+     * after the call was named, so it is not compared.) A stored message item
+     * is the assistant's own, and says so (in a turn without a call it can
+     * leave that out), and no stored item is a client tool result. Anything else would tell the
+     * provider something about the turn that is not what it was, and the
+     * request is refused.
+     *
+     * @param  array<array-key, mixed>  $outputItems
+     * @param  array<array-key, ToolCall>  $toolCalls
+     * @return array<array-key, ToolCall> per stored function_call (by its key), the call it holds
+     *
+     * @throws PrismStoredContentRefused
+     */
+    protected static function pairFunctionCalls(array $outputItems, array $toolCalls): array
+    {
+        // One call_id, one call: a turn whose calls share one cannot say which
+        // of them a stored function_call is.
+        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->resultId ?? $toolCall->id, $toolCalls);
+
+        if (count($callIds) !== count(array_unique($callIds))) {
+            throw new PrismStoredContentRefused;
+        }
+
+        $unclaimed = array_map(
+            fn (ToolCall $toolCall): array => [$toolCall, ReplayGuards::canonical(ReplayGuards::callArguments($toolCall))],
+            $toolCalls,
+        );
+        $pairs = [];
+        $holdsCall = $toolCalls !== [] || OutputItems::hasFunctionCall($outputItems);
+
+        foreach ($outputItems as $itemKey => $item) {
+            // A client tool result is never part of an assistant turn.
+            if (is_array($item) && ($item['type'] ?? null) === 'function_call_output') {
+                throw new PrismStoredContentRefused;
+            }
+
             if (! OutputItems::isReplayable($item)) {
                 continue;
             }
 
             /** @var array<string, mixed> $item */
-            $item = OutputItems::normalize($item);
-
-            if ($item['type'] === 'function_call') {
-                // Sent and answered under its call_id: one that is not
-                // well-formed text can be neither sent nor paired.
-                if (! ReplayGuards::isWellFormedId($item['call_id'] ?? null)) {
-                    throw PrismException::invalidToolCallId();
-                }
-
-                if (array_key_exists('id', $item) && ! ReplayGuards::isWellFormedId($item['id'])) {
-                    if (is_string($item['id']) && $item['id'] !== '') {
-                        throw PrismException::invalidToolCallId();
-                    }
-
-                    // Not a non-empty string: no item id at all.
-                    unset($item['id']);
-                }
-
-                $stored = new ToolCall('', is_string($item['name'] ?? null) ? $item['name'] : '', ToolCall::storableArguments($item['arguments'] ?? ''));
-                $item['arguments'] = $stored->replayableArgumentsText();
-                $unclaimed[count($replayed)] = ReplayGuards::canonical(json_decode($item['arguments'], true));
+            // An item says what it is, whose it is and which call it is once:
+            // a second spelling could be read in place of the first.
+            if (MessageFields::respells($item, [...MessageFields::RESERVED, 'call_id']) || ! ResponsesEvent::isItem($item)) {
+                throw new PrismStoredContentRefused;
             }
 
-            $replayed[] = $item;
-        }
+            if ($item['type'] === 'message' && ($item['role'] ?? ($holdsCall ? null : 'assistant')) !== 'assistant') {
+                throw new PrismStoredContentRefused;
+            }
 
-        $appended = [];
+            if ($item['type'] !== 'function_call') {
+                continue;
+            }
 
-        foreach ($toolCalls as $toolCall) {
-            $canonical = ReplayGuards::canonical($toolCall->argumentsAsObject());
-            $callId = $toolCall->resultId ?? $toolCall->id;
+            $arguments = ReplayGuards::canonical(ReplayGuards::callArguments(
+                new ToolCall('', '', ToolCall::storableArguments($item['arguments'] ?? ''))
+            ));
             $held = null;
 
-            foreach ($unclaimed as $index => $storedArguments) {
-                if ($replayed[$index]['call_id'] === $callId
-                    && ($replayed[$index]['name'] ?? null) === $toolCall->name
-                    && $storedArguments === $canonical) {
-                    $held = $index;
+            foreach ($unclaimed as $key => [$toolCall, $callArguments]) {
+                if (($item['call_id'] ?? null) === ($toolCall->resultId ?? $toolCall->id)
+                    && ($item['name'] ?? null) === $toolCall->name
+                    && $arguments === $callArguments) {
+                    $held = $key;
 
                     break;
                 }
             }
 
             if ($held === null) {
-                $appended[] = $toolCall;
-
-                continue;
+                throw new PrismStoredContentRefused;
             }
 
+            $pairs[$itemKey] = $unclaimed[$held][0];
             unset($unclaimed[$held]);
-            $this->turn[] = ['holds' => $toolCall->id, 'callId' => $callId];
         }
 
-        array_push($this->mappedMessages, ...$replayed);
-
-        foreach ($appended as $toolCall) {
-            $this->appendFunctionCall($toolCall);
-        }
-
-        self::refuseDuplicateCallIds($this->mappedMessages);
-
-        if ($unclaimed !== []) {
-            throw PrismException::unreplayableStoredContent();
-        }
-    }
-
-    /**
-     * No two function_calls, and no two outputs, share a call_id, and no two
-     * function_calls share an item id: a result could not be told apart.
-     *
-     * @param  array<int, mixed>  $items
-     *
-     * @throws PrismException `duplicate_tool_call_id`
-     */
-    protected static function refuseDuplicateCallIds(array $items): void
-    {
-        foreach ([['function_call', 'call_id'], ['function_call_output', 'call_id'], ['function_call', 'id']] as [$type, $key]) {
-            $seen = [];
-
-            foreach ($items as $item) {
-                if (! is_array($item)) {
-                    continue;
-                }
-                if (($item['type'] ?? null) !== $type) {
-                    continue;
-                }
-                if (! is_string($item[$key] ?? null)) {
-                    continue;
-                }
-                if ($item[$key] === '') {
-                    continue;
-                }
-                if (isset($seen[$item[$key]])) {
-                    throw PrismException::duplicateToolCallId();
-                }
-
-                $seen[$item[$key]] = true;
-            }
-        }
+        return $pairs;
     }
 }

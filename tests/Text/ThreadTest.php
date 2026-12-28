@@ -114,13 +114,13 @@ test('no thread leaves the message list untouched', function (): void {
 });
 
 test('a thread can resume mid tool loop, carrying calls and results', function (): void {
-    $toolCall = new ToolCall('call_1', 'weather', ['city' => 'Paris']);
+    $toolCall = new ToolCall('call_1', 'weather', ['city' => 'Paris'], 'call_1');
 
     $thread = new ArrayThread([
         new UserMessage('What is the weather in Paris?'),
         new AssistantMessage('', [$toolCall]),
         new ToolResultMessage([
-            new ToolResult('call_1', 'weather', ['city' => 'Paris'], 'Sunny, 24C'),
+            new ToolResult('call_1', 'weather', ['city' => 'Paris'], 'Sunny, 24C', 'call_1'),
         ]),
     ]);
 

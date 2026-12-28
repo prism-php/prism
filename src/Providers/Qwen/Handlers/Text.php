@@ -16,6 +16,8 @@ use Prism\Prism\Providers\Qwen\Maps\MessageMap;
 use Prism\Prism\Providers\Qwen\Maps\ToolCallMap;
 use Prism\Prism\Providers\Qwen\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Qwen\Maps\ToolMap;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -23,6 +25,7 @@ use Prism\Prism\Text\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
+use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\ValueObjects\Usage;
 
@@ -47,7 +50,9 @@ class Text
 
         $this->validateResponse($data);
 
-        return match ($this->mapFinishReason($data)) {
+        $finishReason = $this->mapFinishReason($data);
+
+        return match (ToolCallPieces::endWith($finishReason, data_get($data, 'output.choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
             FinishReason::Stop => $this->handleStop($data, $request),
             default => throw new PrismException('Qwen: unknown finish reason'),
@@ -59,13 +64,13 @@ class Text
      */
     protected function handleToolCalls(array $data, Request $request): TextResponse
     {
-        $toolCalls = ToolCallMap::map(data_get($data, 'output.choices.0.message.tool_calls', []));
+        $toolCalls = ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'output.choices.0.message.tool_calls', [])), $request->messages());
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
-        $this->addStep($data, $request, $toolResults);
+        $this->addStep($data, $request, $toolResults, toolCalls: $toolCalls);
 
         $request = $request->addMessage(new AssistantMessage(
             data_get($data, 'output.choices.0.message.content') ?? '',
@@ -141,13 +146,14 @@ class Text
     /**
      * @param  array<string, mixed>  $data
      * @param  array<int, ToolResult>  $toolResults
+     * @param  array<int, ToolCall>|null  $toolCalls  the calls as received, ids given once
      */
-    protected function addStep(array $data, Request $request, array $toolResults = []): void
+    protected function addStep(array $data, Request $request, array $toolResults = [], ?array $toolCalls = null): void
     {
         $this->responseBuilder->addStep(new Step(
             text: data_get($data, 'output.choices.0.message.content') ?? '',
-            finishReason: $this->mapFinishReason($data),
-            toolCalls: ToolCallMap::map(data_get($data, 'output.choices.0.message.tool_calls', [])),
+            finishReason: $toolCalls === null ? $this->mapFinishReason($data) : FinishReason::ToolCalls,
+            toolCalls: $toolCalls ?? ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'output.choices.0.message.tool_calls', [])), $request->messages()),
             toolResults: $toolResults,
             providerToolCalls: [],
             usage: new Usage(
@@ -159,7 +165,7 @@ class Text
                 id: data_get($data, 'request_id'),
                 model: $request->model(),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [],
             raw: $data,

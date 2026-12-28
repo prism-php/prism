@@ -27,6 +27,9 @@ class AnthropicStreamState extends StreamState
     /** @var array<int, true> */
     protected array $completedContentBlocks = [];
 
+    /** @var array<int, ToolCall> the call of each complete tool_use block, by block index */
+    protected array $completedToolCalls = [];
+
     protected ?string $stopReason = null;
 
     /** @var array<string, mixed>|null */
@@ -95,6 +98,23 @@ class AnthropicStreamState extends StreamState
         return $this;
     }
 
+    public function blockType(int $index): ?string
+    {
+        return isset($this->contentBlocks[$index]) ? (string) ($this->contentBlocks[$index]['type'] ?? '') : null;
+    }
+
+    public function completeToolCall(int $index, ToolCall $toolCall): self
+    {
+        $this->completedToolCalls[$index] = $toolCall;
+
+        return $this;
+    }
+
+    public function completedToolCall(int $index): ?ToolCall
+    {
+        return $this->completedToolCalls[$index] ?? null;
+    }
+
     public function appendContentBlockField(int $index, string $field, string $value): self
     {
         if (isset($this->contentBlocks[$index])) {
@@ -149,8 +169,15 @@ class AnthropicStreamState extends StreamState
         $blocks = $this->contentBlocks;
         ksort($blocks);
 
+        foreach ($this->completedToolCalls as $index => $toolCall) {
+            // The input the call itself holds. The API requires an object
+            // here; unusable input replays as empty, beside the tool result
+            // that reports the error.
+            $blocks[$index]['input'] = $toolCall->argumentsForResult();
+        }
+
         foreach ($this->contentBlockInputs as $index => $json) {
-            if (isset($blocks[$index]) && $json !== '') {
+            if (isset($blocks[$index]) && ! isset($this->completedToolCalls[$index]) && $json !== '') {
                 // The API requires an object here. Unusable input replays as
                 // empty; the tool result beside it reports the error.
                 $call = new ToolCall('', '', $json);
@@ -309,6 +336,7 @@ class AnthropicStreamState extends StreamState
         $this->contentBlocks = [];
         $this->contentBlockInputs = [];
         $this->completedContentBlocks = [];
+        $this->completedToolCalls = [];
         $this->stopReason = null;
         $this->stopDetails = null;
         $this->usageIterations = null;

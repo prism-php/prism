@@ -26,6 +26,7 @@ use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ProviderTool;
+use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\ValueObjects\Usage;
 
@@ -153,13 +154,13 @@ class Text
      */
     protected function handleToolCalls(array $data, Request $request): TextResponse
     {
-        $toolCalls = ToolCallMap::map(data_get($data, 'candidates.0.content.parts', []));
+        $toolCalls = ToolCallMap::map(data_get($data, 'candidates.0.content.parts', []), $request->messages());
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
-        $this->addStep($data, $request, FinishReason::ToolCalls, $toolResults);
+        $this->addStep($data, $request, FinishReason::ToolCalls, $toolResults, $toolCalls);
 
         $request->addMessage(new AssistantMessage(
             $this->extractTextContent($data),
@@ -184,15 +185,16 @@ class Text
     /**
      * @param  array<string, mixed>  $data
      * @param  ToolResult[]  $toolResults
+     * @param  ToolCall[]|null  $toolCalls  the calls as the step ran them, so each keeps its id
      */
-    protected function addStep(array $data, Request $request, FinishReason $finishReason, array $toolResults = []): void
+    protected function addStep(array $data, Request $request, FinishReason $finishReason, array $toolResults = [], ?array $toolCalls = null): void
     {
         $thoughtSummaries = $this->extractThoughtSummaries($data);
 
         $this->responseBuilder->addStep(new Step(
             text: $this->extractTextContent($data),
             finishReason: $finishReason,
-            toolCalls: $finishReason === FinishReason::ToolCalls ? ToolCallMap::map(data_get($data, 'candidates.0.content.parts', [])) : [],
+            toolCalls: $finishReason === FinishReason::ToolCalls ? ($toolCalls ?? ToolCallMap::map(data_get($data, 'candidates.0.content.parts', []), $request->messages())) : [],
             toolResults: $toolResults,
             providerToolCalls: [],
             usage: new Usage(
@@ -205,7 +207,7 @@ class Text
                 id: data_get($data, 'id', ''),
                 model: data_get($data, 'modelVersion', ''),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: Arr::whereNotNull([
                 'citations' => CitationMapper::mapFromGemini(data_get($data, 'candidates.0', [])) ?: null,

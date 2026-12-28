@@ -67,7 +67,7 @@ it('keeps control characters from the location out of the refusal', function ():
     }
 });
 
-it('names only the origins in the refusal', function (): void {
+it('names no server in the refusal', function (): void {
     $handler = fn (): mixed => Create::promiseFor(new Response(302, ['Location' => 'https://u:p@other.example.com/path?key=sk-test-redirect']));
 
     try {
@@ -75,8 +75,7 @@ it('names only the origins in the refusal', function (): void {
         $this->fail('The redirect was not refused.');
     } catch (PrismUrlRefused $e) {
         expect($e->getMessage())
-            ->toContain('https://api.example.com:443')
-            ->toContain('https://other.example.com:443')
+            ->toBe('The endpoint answered with a redirect to a different origin; it was not followed.')
             ->not->toContain('sk-test-redirect');
         expect($e->getMessage())->not->toContain('/path');
         expect($e->getMessage())->not->toContain('u:p');

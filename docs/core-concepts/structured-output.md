@@ -266,6 +266,8 @@ dump($response->structured);
 > [!IMPORTANT]
 > When using tools with structured output, you must set `maxSteps` to at least 2. The AI needs multiple steps: one to call tools, and another to return the structured result.
 
+On Mistral, a reply that holds a tool call gives no structured answer, so the answer comes from a later step. On OpenRouter and Requesty, a reply that holds both ends with its structured answer when no step follows.
+
 ### Multiple Tools
 
 You can provide multiple tools for the AI to use:

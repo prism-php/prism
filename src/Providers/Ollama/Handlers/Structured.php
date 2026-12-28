@@ -60,7 +60,7 @@ class Structured
                 id: '',
                 model: $request->model(),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [],
             raw: $data,

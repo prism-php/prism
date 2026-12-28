@@ -495,6 +495,63 @@ describe('media inside captured streaming content', function (): void {
     });
 });
 
+describe('messages of a captured stream', function (): void {
+    /** @return list<string> */
+    function capturedPrompts(object $request): array
+    {
+        config()->set('prism.telemetry.capture_content', true);
+        Event::fake();
+
+        $context = Telemetry::start(TelemetryOperation::Stream, 'openai', 'gpt-x');
+        $inner = (function (): Generator {
+            yield new StreamEndEvent('e1', time(), FinishReason::Stop, new Usage(1, 2));
+        })();
+
+        iterator_to_array(Telemetry::instrumentStream($context, $inner, $request), false);
+
+        $prompts = [];
+        Event::assertDispatched(GenerationCompleted::class, function (GenerationCompleted $event) use (&$prompts): bool {
+            $prompts = array_column($event->response?->toArray()['messages'] ?? [], 'content');
+
+            return true;
+        });
+
+        return $prompts;
+    }
+
+    it('records messages() of a request without messagesBeforeResume()', function (): void {
+        $request = new class
+        {
+            /** @return list<UserMessage> */
+            public function messages(): array
+            {
+                return [new UserMessage('from messages')];
+            }
+        };
+
+        expect(capturedPrompts($request))->toBe(['from messages']);
+    });
+
+    it('records messagesBeforeResume() when a request has both', function (): void {
+        $request = new class
+        {
+            /** @return list<UserMessage> */
+            public function messages(): array
+            {
+                return [new UserMessage('from messages')];
+            }
+
+            /** @return list<UserMessage> */
+            public function messagesBeforeResume(): array
+            {
+                return [new UserMessage('from messagesBeforeResume')];
+            }
+        };
+
+        expect(capturedPrompts($request))->toBe(['from messagesBeforeResume']);
+    });
+});
+
 it('carries tool names and digests even with capture_content OFF', function (): void {
     // The tool array is part of the prefix a provider CACHES, so a consumer
     // diffing spans to explain a cache miss needs it. It was unreachable: the

@@ -299,7 +299,8 @@ Thinking blocks have to go back to Anthropic complete and unmodified, in their o
   - For streams, persist the messages `StreamedMessages::fromEvents($events)` builds in your stream callback, after the messages you sent.
 - A turn that ends without `tool_use` (a refusal, `max_tokens`) never runs its tool calls, so Prism stores it without them: `content_blocks` leave out its `tool_use` blocks and any server tool use left without a result (except on `pause_turn`, where it goes back unchanged so the turn can [resume](#paused-turns)), and the step has no `toolCalls`. A refused turn replays as whatever text it produced, so don't expect tool calls from it when you continue the conversation. The untouched response is still in the step's `raw`.
 - When an `AssistantMessage` is mapped back to Anthropic, Prism uses the first of these it finds: `content_blocks`, then `thinking_blocks` (followed by the message's text and tool calls), then the legacy `thinking`/`thinking_signature` pair. Messages stored before `content_blocks` existed keep replaying as they always have.
-- To deliberately drop replay state (for example, when you edit a message), remove those keys from `additionalContent`.
+- If you rebuild `AssistantMessage` objects from storage, restore each one's tool calls as well as its `additionalContent`. Every `tool_use` block replayed from `content_blocks` must be one of the message's tool calls (same id, tool name and input); one that is not is refused with `unreplayable_stored_content` before the request carrying it is sent. See [error handling](/advanced/error-handling#diagnostics-and-codes).
+- To deliberately drop replay state (for example, when you edit a message), remove the `content_blocks`, `thinking_blocks`, `thinking`/`thinking_signature`, `provider_tool_calls` and `provider_tool_results` keys from `additionalContent`.
 
 A `cacheType` on an `AssistantMessage` that carries `content_blocks` goes on its last cacheable block; thinking and fallback blocks never get `cache_control`.
 
@@ -376,11 +377,15 @@ Streams carry the same metadata as `asText()`, split across two events:
 
 If you persist streamed conversations, pass the events your stream callback receives to `Prism\Prism\Streaming\StreamedMessages::fromEvents()` (see [Persisting Streamed Conversations](/core-concepts/streaming-output#persisting-streamed-conversations)). It builds one `AssistantMessage` per step and attaches that step's `additionalContent`, so the stored messages replay exactly like the ones Prism sends inside its own tool loop.
 
-The stream's `finishReason` reflects Anthropic's `stop_reason`, and Prism only runs the tools Claude asked for when the turn actually ended with `tool_use`. A turn that ends in a refusal, `max_tokens` or an error doesn't execute the tool calls it streamed. You still get their `ToolCallEvent`s, but the step's `content_blocks` leave them out (along with any block the stream never finished), the `StepFinishEvent` reports the step's `finishReason`, and the `AssistantMessage` `StreamedMessages` builds for that step has no tool calls.
+An Anthropic stream sends a `ToolCallEvent` once the message is complete, not as each `tool_use` block finishes, and only for the calls of the model that served it: a call made before a `fallback` block is never reported, and never runs.
+
+The stream's `finishReason` reflects Anthropic's `stop_reason`, and Prism only runs the tools Claude asked for when the turn actually ended with `tool_use`. A turn that ends in a refusal, `max_tokens` or an error doesn't execute the tool calls it streamed. A refusal or `max_tokens` turn still gives you their `ToolCallEvent`s (an error or a cut-off stream gives none), but the step's `content_blocks` leave them out (along with any block the stream never finished), the `StepFinishEvent` reports the step's `finishReason`, and the `AssistantMessage` `StreamedMessages` builds for that step has no tool calls.
 
 #### Streams that end early
 
 A stream that ends before Anthropic's `message_stop` (a dropped connection, or a proxy that cuts the response short) did not finish, and is reported that way: an `ErrorEvent` with `errorType` `incomplete_stream` and `recoverable` `false`, then `FinishReason::Error` on the `StepFinishEvent` and `StreamEndEvent`. An Anthropic `error` event ends the stream the same way, with its own `ErrorEvent`.
+
+A tool call that starts twice at the same index, that is still open when the message ends normally, or that stands only in `message_start` fails the stream with a `PrismStreamDecodeException`.
 
 The `StreamEndEvent`'s `usage` is `null` when Anthropic sent no usage, or when a step ended without its final usage (the `message_delta` that carries `output_tokens`). Its total would otherwise leave out the output generated before the stream stopped, so treat `null` as unknown, not as zero. The step's `StepFinishEvent` still carries whatever usage arrived, for inspection, and so does the `Response` a completion callback receives (its `usage` can't be `null`), so check its `finishReason` before relying on that total.
 
@@ -455,7 +460,7 @@ A few things worth knowing:
 
 - `fallbacks` is only present when the response contains a `fallback` block. With sticky routing, a later turn can go straight to the fallback model; that turn has no `fallback` block, so look for a `fallback_message` entry in `usage_iterations` and at `meta->model`.
 - `usage_iterations` is Anthropic's raw `usage.iterations` for that step. Prism's `Usage` keeps the API's meaning: the attempt that produced the returned message, never tokens from different models added together. Bill each attempt at its own `model`'s rates, and for a tool loop sum `usage_iterations` across `$response->steps`, since each step is a separate API call.
-- Replayed turns follow Anthropic's echo rules for you: the `fallback` blocks stay where they appeared, text and everything after the last fallback is kept, and declined thinking, connector text, tool calls and unpaired server tool calls before it are dropped. Tool calls made before the last fallback are never executed.
+- Replayed turns follow Anthropic's echo rules for you: the `fallback` blocks stay where they appeared, text and everything after the last fallback is kept, and declined thinking, connector text, tool calls and unpaired server tool calls before it are dropped. Tool calls made before the last fallback are never executed. A stored result that answers such a call is refused with `unresolved_tool_result`; remove that result and send the conversation again.
 - Claude Haiku 5.5 has no server-side fallback, and `fallbacks` isn't available on the Message Batches API or on Bedrock, Google Cloud or Foundry.
 
 ## Documents

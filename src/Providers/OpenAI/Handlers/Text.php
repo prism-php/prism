@@ -16,9 +16,11 @@ use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\OpenAI\Concerns\ValidatesResponse;
+use Prism\Prism\Providers\OpenAI\Maps\MessageMap;
 use Prism\Prism\Providers\OpenAI\Maps\ProviderToolCallMap;
 use Prism\Prism\Providers\OpenAI\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Providers\OpenAI\Support\ResponsesEvent;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -61,6 +63,9 @@ class Text
 
         $data = $response->json();
 
+        ResponsesEvent::refuseUnreadableReply($data);
+        OutputItems::refuseUnfinishedReply($data);
+
         $this->citations = $this->extractCitations($data);
 
         $finishReason = $this->mapFinishReason($data);
@@ -71,6 +76,12 @@ class Text
                 data_get($data, 'output.{last}.status', 'n/a'),
                 data_get($data, 'output.{last}.type', 'n/a'),
             ));
+        }
+
+        OutputItems::refuseLostCalls($data, $finishReason);
+
+        if ($finishReason === FinishReason::ToolCalls) {
+            OutputItems::refuseUnfinishedCalls(data_get($data, 'output', []));
         }
 
         return $finishReason === FinishReason::ToolCalls
@@ -86,12 +97,15 @@ class Text
         $toolCalls = ToolCallMap::map(
             array_filter(data_get($data, 'output', []), fn (array $output): bool => $output['type'] === 'function_call'),
             array_filter(data_get($data, 'output', []), fn (array $output): bool => $output['type'] === 'reasoning'),
+            OutputItems::namesTokenLimit($data),
         );
+
+        $replayContent = OutputItems::replayContent(data_get($data, 'output', []), FinishReason::ToolCalls);
+        MessageMap::refuseUnsendable(new AssistantMessage('', $toolCalls, $replayContent));
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $this->refuseUnsendableStep($request, $toolCalls, stepAdded: false);
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
         $this->addStep($data, $request, $clientResponse, $toolResults, $approvalRequests);
 
@@ -105,7 +119,7 @@ class Text
                     'citations' => $this->citations,
                     'provider_tool_calls' => $providerToolCalls === [] ? null : $providerToolCalls,
                 ]),
-                ...OutputItems::replayContent(data_get($data, 'output', []), FinishReason::ToolCalls),
+                ...$replayContent,
             ],
             toolApprovalRequests: $approvalRequests,
         ));
@@ -124,6 +138,8 @@ class Text
      */
     protected function handleStop(array $data, Request $request, ClientResponse $clientResponse): Response
     {
+        MessageMap::refuseUnsendable(new AssistantMessage('', [], OutputItems::replayContent(data_get($data, 'output', []), $this->mapFinishReason($data))));
+
         $this->addStep($data, $request, $clientResponse);
 
         return $this->responseBuilder->toResponse();
@@ -165,7 +181,7 @@ class Text
             text: OutputItems::text($output),
             finishReason: $finishReason,
             toolCalls: $finishReason === FinishReason::ToolCalls
-                ? ToolCallMap::map(array_filter($output, fn (array $output): bool => $output['type'] === 'function_call'))
+                ? ToolCallMap::map(array_filter($output, fn (array $output): bool => $output['type'] === 'function_call'), endedEarly: OutputItems::namesTokenLimit($data))
                 : [],
             toolResults: $toolResults,
             providerToolCalls: ProviderToolCallMap::map($output),
@@ -176,7 +192,7 @@ class Text
                 rateLimits: $this->processRateLimits($clientResponse),
                 serviceTier: data_get($data, 'service_tier'),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [
                 ...$this->extractAdditionalContent($output),

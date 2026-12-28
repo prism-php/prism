@@ -17,15 +17,15 @@
   },
   "later id": {
     "deltas": [[{"index": 0, "id": null, "type": "function", "function": {"name": "weather", "arguments": "{\"city\":"}}], [{"index": 0, "id": "CallLater", "function": {"arguments": "\"Paris\"}"}}]],
-    "expected": [{"id": "CallLater", "city": "Paris"}]
+    "fails": "stream_decode_error", "reason": "an id that arrives after a piece without one can belong to another call, so the stream gives no call."
   },
   "first non-null id": {
     "deltas": [[{"index": 0, "id": "CallFirst", "type": "function", "function": {"name": "weather", "arguments": "{\"city\":\"Paris\"}"}}], [{"index": 0, "id": "OtherCall"}], [{"index": 0, "id": null}]],
-    "expected": [{"id": "CallFirst", "city": "Paris"}]
+    "fails": "stream_decode_error", "reason": "a piece with another id can belong to another call, so the stream gives no call."
   },
   "sparse parallel indices": {
     "deltas": [[{"index": 0, "id": null, "type": "function", "function": {"name": "weather", "arguments": "{\"city\":\"Paris\"}"}}, {"index": 1, "id": null, "type": "function", "function": {"name": "weather", "arguments": "{\"city\":\"Oslo\"}"}}], [{"index": 1, "id": "OsloCall1"}], [{"index": 0, "id": "ParisCall"}]],
-    "expected": [{"id": "ParisCall", "city": "Paris"}, {"id": "OsloCall1", "city": "Oslo"}]
+    "fails": "stream_decode_error", "reason": "an id that arrives after a piece without one can belong to another call, so the stream gives no call."
   },
   "parallel missing ids": {
     "deltas": [[{"index": 0, "id": null, "type": "function", "function": {"name": "weather", "arguments": "{\"city\":\"Paris\"}"}}, {"index": 1, "id": null, "type": "function", "function": {"name": "weather", "arguments": "{\"city\":\"Oslo\"}"}}]],

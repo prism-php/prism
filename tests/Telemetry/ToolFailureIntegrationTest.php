@@ -241,7 +241,8 @@ it('classifies approved tool calls once without repeating completed results on r
     });
     $tool = (new Tool)->as('tool')->for('Probe')->requiresApproval()->using(fn (): string => $body);
     $call = new ToolCall('call', 'tool', []);
-    $request = new Request(model: 'test', messages: [
+    config()->set('prism.providers.anthropic.api_key', 'test-key');
+    $request = new Request(model: 'test', providerKey: 'anthropic', messages: [
         new AssistantMessage('Approve', toolCalls: [$call], toolApprovalRequests: [new ToolApprovalRequest('approval', 'call')]),
         new ToolResultMessage([], [new ToolApprovalResponse('approval', true)]),
     ], tools: [$tool]);

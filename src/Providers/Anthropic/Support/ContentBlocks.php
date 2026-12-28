@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\Anthropic\Support;
 
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStoredContentRefused;
+use Prism\Prism\Support\MessageFields;
 use Prism\Prism\ValueObjects\ToolCall;
 use stdClass;
 
@@ -14,6 +17,9 @@ use stdClass;
 class ContentBlocks
 {
     public const THINKING_TYPES = ['thinking', 'redacted_thinking'];
+
+    /** The block types that decide what is read of a reply. */
+    public const READ_TYPES = ['text', 'thinking', 'redacted_thinking', 'tool_use', 'server_tool_use', 'fallback'];
 
     /**
      * Block types that never carry `cache_control` on replay.
@@ -30,6 +36,43 @@ class ContentBlocks
      * Server-executed tool use, answered by a `*_tool_result` block in the same turn.
      */
     public const SERVER_TOOL_USE_TYPES = ['server_tool_use', 'mcp_tool_use'];
+
+    /**
+     * Whether a block says what it is where that is read: no key of its own
+     * looks like a field and is none. What a user or a model filled in, such
+     * as an input, is not looked at.
+     *
+     * @param  array<array-key, mixed>  $block
+     */
+    public static function isReadable(array $block): bool
+    {
+        $type = $block['type'] ?? null;
+
+        return ! is_array($type) && ! MessageFields::misspells($type, self::READ_TYPES) && ! MessageFields::hasForeignKey($block) && ! MessageFields::hidesField($block, ['type', ...match (true) {
+            $type === 'tool_use' => ['id', 'name', 'input'],
+            $type === 'text' => ['text'],
+            is_string($type) && str_ends_with($type, '_tool_result') => ['tool_use_id'],
+            default => [],
+        }]);
+    }
+
+    /**
+     * A whole reply whose blocks cannot be read is refused: a call of it could
+     * be lost, or one that a fallback declined could run.
+     *
+     * @param  array<array-key, mixed>|null  $reply
+     *
+     * @throws PrismStoredContentRefused
+     */
+    public static function refuseUnreadable(?array $reply): void
+    {
+        $blocks = ($reply['content'] ?? null) ?: [];
+
+        if (MessageFields::hidesField($reply ?? [], ['content', 'stop_reason']) || ! is_array($blocks) || ! array_is_list($blocks)
+            || array_filter($blocks, fn (mixed $block): bool => ! is_array($block) || ! self::isReadable($block)) !== []) {
+            throw PrismStoredContentRefused::inReply();
+        }
+    }
 
     /**
      * @param  array<int, array<string, mixed>>  $blocks
@@ -213,15 +256,26 @@ class ContentBlocks
      * JSON objects decode to PHP arrays, so an empty tool input would be
      * re-encoded as `[]`. Restore it as an object. The API requires an object
      * here, so tool input a request cannot carry replays empty, as it does on
-     * the streaming path; the tool result beside it reports the error.
+     * the streaming path; the tool result beside it reports the error. Text
+     * that holds an object with values is refused, so that none is dropped.
      *
      * @param  array<string, mixed>  $block
      * @return array<string, mixed>
+     *
+     * @throws PrismException
      */
     protected static function normalizeForReplay(array $block): array
     {
         if (! array_key_exists('input', $block)) {
             return $block;
+        }
+
+        if (is_string($block['input']) && in_array($block['type'] ?? null, self::SERVER_TOOL_USE_TYPES, true)) {
+            if (self::holdsValues($block['input'])) {
+                throw PrismException::serverToolInputIsText(is_string($block['name'] ?? null) ? $block['name'] : '');
+            }
+
+            $block['input'] = [];
         }
 
         if (self::isToolUse($block) && (new ToolCall('', '', $block['input']))->hasMalformedArguments()) {
@@ -233,6 +287,21 @@ class ContentBlocks
         }
 
         return $block;
+    }
+
+    /**
+     * Whether a text is a JSON object with at least one value in it.
+     */
+    protected static function holdsValues(string $text): bool
+    {
+        $read = json_decode($text);
+
+        if ($read instanceof stdClass) {
+            return get_object_vars($read) !== [];
+        }
+
+        // Not JSON as it is written, but perhaps once its line breaks are escaped.
+        return (new ToolCall('', '', $text))->argumentsForResult() !== [];
     }
 
     /**

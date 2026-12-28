@@ -301,7 +301,7 @@ $followUp = Prism::text()
     ->asText();
 ```
 
-Because reasoning items carry their `encrypted_content`, reasoning survives across turns with `store: false` too, which is what you want for Zero Data Retention. If you rebuild `AssistantMessage` objects from storage, keep `additional_content` intact. Messages without `output_items` (for example ones saved by older versions of Prism) replay the way they always have. To drop replay state on purpose, remove the `output_items` key.
+Because reasoning items carry their `encrypted_content`, reasoning survives across turns with `store: false` too, which is what you want for Zero Data Retention. If you rebuild `AssistantMessage` objects from storage, keep `additional_content` intact and restore the message's tool calls with it, each with its `resultId` (the `call_id`): every `function_call` item replayed from `output_items` must be one of the message's tool calls (same `call_id`, tool name and arguments), each stored `message` item must have the `assistant` role, and no stored item may be a client tool result (`function_call_output`), or the request is refused with `unreplayable_stored_content` before the request carrying it is sent. An accepted `function_call` is sent with the message's own arguments for it. Messages without `output_items` (for example ones saved by older versions of Prism) replay the way they always have. To drop replay state on purpose, remove the `output_items` key.
 
 A step that doesn't finish with tool calls (a refusal, or an incomplete or failed response) never runs its function calls, so Prism stores it without them: its `output_items` leave out the `function_call` items and any reasoning that only led up to them, and the step has no `toolCalls`. Continuing after a refusal sends back the refusal message alone, so don't expect tool calls from that turn. The untouched response is still in the step's `raw`.
 
@@ -475,6 +475,8 @@ A stream ends with exactly one `StreamEndEvent`, whose `finishReason` reflects h
 
 `additionalContent` on the `StreamEndEvent` includes the response `status` and any `incomplete_details`. Prism only runs your tools when the turn finished with `ToolCalls`. Tool calls from a refused, truncated or failed turn are never executed. Their `ToolCallEvent`s are still emitted, but the `StepFinishEvent` reports the step's `finishReason` and its `output_items` leave them out, so the `AssistantMessage` `StreamedMessages::fromEvents()` builds for that step has no tool calls to replay.
 
+A streamed response fails with a `PrismStreamDecodeException`, and none of its tools run, when its final response contradicts the calls that were streamed, or leaves out its `status` and does not end with a finished call.
+
 ### Streaming Reasoning Models
 
 Reasoning models like `gpt-5` stream their thinking process separately from the final answer:
@@ -574,6 +576,8 @@ Prism::text()
     ])
     ->asText();
 ```
+
+These attributes add fields. They do not replace a field Prism writes, such as `role`, `content` or `type`.
 
 ## Image Generation
 

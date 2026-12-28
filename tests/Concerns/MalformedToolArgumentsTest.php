@@ -1068,8 +1068,8 @@ it('sends a follow-up for a conversation already holding a long argument list', 
 
     $messages = [
         new UserMessage('go'),
-        new AssistantMessage('', [new ToolCall('call_1', 'probe', $json)]),
-        new ToolResultMessage([new ToolResult('call_1', 'probe', ['a' => 1], 'ran')]),
+        new AssistantMessage('', [new ToolCall('call_1', 'probe', $json, 'call_1')]),
+        new ToolResultMessage([new ToolResult('call_1', 'probe', ['a' => 1], 'ran', 'call_1')]),
         new UserMessage('next'),
     ];
     $text = null;

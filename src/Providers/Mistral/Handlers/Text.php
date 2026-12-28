@@ -18,6 +18,8 @@ use Prism\Prism\Providers\Mistral\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Mistral\Maps\MessageMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -55,7 +57,9 @@ class Text
 
         $data = $response->json();
 
-        return match ($this->mapFinishReason($data)) {
+        $finishReason = $this->mapFinishReason($data);
+
+        return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request, $response),
             default => $this->handleStop($data, $request, $response),
         };
@@ -66,13 +70,13 @@ class Text
      */
     protected function handleToolCalls(array $data, Request $request, ClientResponse $clientResponse): Response
     {
-        $toolCalls = $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', []));
+        $toolCalls = ToolCallIds::receivedOnChat($this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages(), ToolCallIds::mistralId(...));
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
-        $this->addStep($data, $request, $clientResponse, $toolResults);
+        $this->addStep($data, $request, $clientResponse, $toolResults, toolCalls: $toolCalls);
 
         $request->addMessage(new AssistantMessage(
             $this->extractText(data_get($data, 'choices.0.message', [])),
@@ -111,13 +115,14 @@ class Text
     /**
      * @param  array<string, mixed>  $data
      * @param  ToolResult[]  $toolResults
+     * @param  array<int, ToolCall>|null  $toolCalls  the calls as received, ids given once
      */
-    protected function addStep(array $data, Request $request, ClientResponse $clientResponse, array $toolResults = []): void
+    protected function addStep(array $data, Request $request, ClientResponse $clientResponse, array $toolResults = [], ?array $toolCalls = null): void
     {
         $this->responseBuilder->addStep(new Step(
             text: $this->extractText(data_get($data, 'choices.0.message', [])),
-            finishReason: $this->mapFinishReason($data),
-            toolCalls: $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', [])),
+            finishReason: $toolCalls === null ? $this->mapFinishReason($data) : FinishReason::ToolCalls,
+            toolCalls: $toolCalls ?? ToolCallIds::receivedOnChat($this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages(), ToolCallIds::mistralId(...)),
             toolResults: $toolResults,
             providerToolCalls: [],
             usage: $this->mapUsage($data),
@@ -126,7 +131,7 @@ class Text
                 model: data_get($data, 'model'),
                 rateLimits: $this->processRateLimits($clientResponse),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: $this->extractThinking(data_get($data, 'choices.0.message', [])),
             raw: $data,
@@ -166,8 +171,8 @@ class Text
         }
 
         return array_map(fn ($toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
-            name: data_get($toolCall, 'function.name'),
+            id: ToolCallIds::receivedId(data_get($toolCall, 'id')),
+            name: ToolCallIds::receivedName(data_get($toolCall, 'function.name')),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);
     }

@@ -48,6 +48,9 @@ class StreamState
 
     protected ?FinishReason $finishReason = null;
 
+    /** Whether the step's chunks held choices and never the first one; null before any. */
+    protected ?bool $onlyOtherChoices = null;
+
     protected string $model = '';
 
     protected string $provider = '';
@@ -107,9 +110,23 @@ class StreamState
         return $this;
     }
 
+    /** Notes that a chunk of this step held choices, and whether the first was among them. */
+    public function noteChoices(bool $first): self
+    {
+        $this->onlyOtherChoices = ! $first && $this->onlyOtherChoices !== false;
+
+        return $this;
+    }
+
+    public function holdsOnlyOtherChoices(): bool
+    {
+        return $this->onlyOtherChoices === true;
+    }
+
     public function markStepFinished(): self
     {
         $this->stepStarted = false;
+        $this->onlyOtherChoices = null;
 
         return $this;
     }

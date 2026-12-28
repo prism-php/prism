@@ -144,7 +144,7 @@ it('refuses a Responses function call without a real non-empty provider result k
     fakeResponsesIdentity([['index' => 4, 'id' => 'fc_original', 'call_id' => $callId, 'omit_call_id' => $omit, 'city' => 'Paris']]);
     $invoked = 0;
     $tool = Tool::as('weather')->for('Owned fixture')->withStringParameter('city', 'City')
-        ->using(function () use (&$invoked): string {
+        ->using(function (string $city) use (&$invoked): string {
             $invoked++;
 
             return 'Must not run';
@@ -158,4 +158,21 @@ it('refuses a Responses function call without a real non-empty provider result k
         expect($invoked)->toBe(0);
         Http::assertSentCount(1);
     }
-})->with(['null call_id' => [null, false], 'empty call_id' => ['', false], 'non-string call_id' => [123, false], 'absent call_id' => [null, true]]);
+})->with(['empty call_id' => ['', false], 'non-string call_id' => [123, false]]);
+
+it('runs the tool of a Responses function call that has its provider result key', function (): void {
+    fakeResponsesIdentity([['index' => 4, 'id' => 'fc_original', 'call_id' => 'call_real', 'city' => 'Paris']]);
+    $invoked = 0;
+    $tool = Tool::as('weather')->for('Owned fixture')->withStringParameter('city', 'City')
+        ->using(function (string $city) use (&$invoked): string {
+            $invoked++;
+
+            return 'Runs';
+        });
+
+    iterator_to_array(Prism::text()->using(Provider::OpenAI, 'fixture-model')->withPrompt('Owned question')
+        ->withTools([$tool])->withMaxSteps(2)->asStream(), false);
+
+    expect($invoked)->toBe(1);
+    Http::assertSentCount(2);
+});

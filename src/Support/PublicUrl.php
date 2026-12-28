@@ -69,7 +69,7 @@ class PublicUrl
         }
 
         if (! in_array(strtolower($parts['scheme']), ['http', 'https'], true)) {
-            throw new PrismUrlRefused('scheme_not_allowed', 'A guarded fetch refuses the scheme '.$parts['scheme'].'; only http and https are fetched.');
+            throw new PrismUrlRefused('scheme_not_allowed', 'A guarded fetch fetches only http and https URLs.');
         }
 
         $host = trim($parts['host'], '[]');
@@ -120,7 +120,7 @@ class PublicUrl
         $addresses = $resolver->resolve($host);
 
         if ($addresses === []) {
-            throw new PrismUrlRefused('host_did_not_resolve', $host.' did not resolve to a public address.');
+            throw new PrismUrlRefused('host_did_not_resolve', 'The host of the URL did not resolve to a public address.');
         }
 
         // EVERY address, not the first. A host that answers with one public
@@ -167,7 +167,7 @@ class PublicUrl
         $packed = @inet_pton($address);
 
         if ($packed === false) {
-            throw new PrismUrlRefused('private_address_refused', $host.' is not a valid address, which a guarded fetch will not request.');
+            throw new PrismUrlRefused('private_address_refused', 'The host of the URL is not a valid address, so it was not requested.');
         }
 
         // ISATAP (RFC 5214) puts an IPv4 address in the low 32 bits behind the
@@ -200,7 +200,7 @@ class PublicUrl
         // metadata endpoint lives, and they vary by PHP version.
         foreach (self::BLOCKED as [$network, $bits]) {
             if (self::inRange($packed, $network, $bits)) {
-                throw new PrismUrlRefused('private_address_refused', $host.' is a private or reserved address, which a guarded fetch will not request.');
+                throw new PrismUrlRefused('private_address_refused', 'The host of the URL is, or resolves to, a private or reserved address, so it was not requested.');
             }
         }
 
@@ -213,7 +213,7 @@ class PublicUrl
             : (string) inet_ntop($packed);
 
         if (filter_var($canonical, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-            throw new PrismUrlRefused('private_address_refused', $host.' is a private or reserved address, which a guarded fetch will not request.');
+            throw new PrismUrlRefused('private_address_refused', 'The host of the URL is, or resolves to, a private or reserved address, so it was not requested.');
         }
     }
 

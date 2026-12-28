@@ -366,7 +366,7 @@ foreach ($response->messages as $message) {
 | Finish reason | What happened |
 |---|---|
 | `Stop` | The model finished normally |
-| `ToolCalls` | The model called tools and `maxSteps` ran out before it finished |
+| `ToolCalls` | The model called tools and `maxSteps` ran out before it finished, or a call waits for approval or for your application |
 | `Length` | The output hit `maxTokens` (or the model's context window or message limit) |
 | `Refusal` | The model declined the request |
 | `ContentFilter` | The provider filtered the output |

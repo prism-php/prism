@@ -9,6 +9,7 @@ use Prism\Prism\Concerns\ConfiguresClient;
 use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\ValueObjects\Media\Image;
 
 class PendingRequest
@@ -51,7 +52,7 @@ class PendingRequest
         $request = $this->toRequest();
 
         try {
-            return $this->provider->moderation($request);
+            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->moderation($request));
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
         }

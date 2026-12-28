@@ -64,11 +64,14 @@ use Prism\Prism\Providers\OpenAI\Handlers\Moderation;
 use Prism\Prism\Providers\OpenAI\Handlers\Stream;
 use Prism\Prism\Providers\OpenAI\Handlers\Structured;
 use Prism\Prism\Providers\OpenAI\Handlers\Text;
+use Prism\Prism\Providers\OpenAI\Maps\ChatCompletionsMessageMap;
 use Prism\Prism\Providers\OpenAI\Maps\RequestPayloadMap;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 
@@ -104,12 +107,32 @@ class OpenAI extends Provider implements DescribesProjectedPayload
     #[\Override]
     public function projectPayload(TextRequest|StructuredRequest $request, string $mode): ?array
     {
+        $this->markRequestFormat($request);
+
         return RequestPayloadMap::project($request, $mode, $this->apiFormat === 'chat_completions');
+    }
+
+    /**
+     * @internal Tells the request which format it is sent in, so that its
+     * messages are checked by the id that format pairs a tool result by.
+     */
+    #[\Override]
+    public function markRequestFormat(TextRequest|StructuredRequest $request): void
+    {
+        if ($this->apiFormat === 'chat_completions') {
+            $request->pairsToolResultsBy(ToolCallIds::pairingFor(ChatCompletionsMessageMap::class));
+
+            return;
+        }
+
+        RequestPayloadMap::inResponsesFormat($request);
     }
 
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        $this->markRequestFormat($request);
+
         $handler = $this->apiFormat === 'chat_completions'
             ? new ChatCompletionsText($this->client($request->clientOptions(), $request->clientRetry()))
             : new Text($this->client($request->clientOptions(), $request->clientRetry()));
@@ -120,6 +143,8 @@ class OpenAI extends Provider implements DescribesProjectedPayload
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        $this->markRequestFormat($request);
+
         $handler = $this->apiFormat === 'chat_completions'
             ? new ChatCompletionsStructured($this->client($request->clientOptions(), $request->clientRetry()))
             : new Structured($this->client($request->clientOptions(), $request->clientRetry()));
@@ -185,6 +210,8 @@ class OpenAI extends Provider implements DescribesProjectedPayload
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        $this->markRequestFormat($request);
+
         $handler = $this->apiFormat === 'chat_completions'
             ? new ChatCompletionsStream($this->client($request->clientOptions(), $request->clientRetry()))
             : new Stream($this->client($request->clientOptions(), $request->clientRetry()));
@@ -325,7 +352,7 @@ class OpenAI extends Provider implements DescribesProjectedPayload
                 'OpenAI-Organization' => $this->organization,
                 'OpenAI-Project' => $this->project,
             ]))
-            ->when($this->apiKey, fn ($client) => $client->withToken($this->apiKey))
+            ->when((bool) $this->apiKey, fn ($client) => $client->withToken(ProviderKey::clean($this->apiKey)))
             ->withOptions($options)
             ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
             ->baseUrl($baseUrl ?? $this->url);

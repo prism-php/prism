@@ -18,9 +18,11 @@ use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\OpenAI\Concerns\ValidatesResponse;
+use Prism\Prism\Providers\OpenAI\Maps\MessageMap;
 use Prism\Prism\Providers\OpenAI\Maps\RequestPayloadMap;
 use Prism\Prism\Providers\OpenAI\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Providers\OpenAI\Support\ResponsesEvent;
 use Prism\Prism\Providers\OpenAI\Support\StructuredModeResolver;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
@@ -65,18 +67,25 @@ class Structured
 
         $data = $response->json();
 
+        ResponsesEvent::refuseUnreadableReply($data);
+        OutputItems::refuseUnfinishedReply($data);
+
         /** @var array<array-key, mixed> $output */
         $output = data_get($data, 'output', []);
 
         $finishReason = $this->mapFinishReason($data);
 
-        $request->addMessage(new AssistantMessage(
+        if ($finishReason === FinishReason::ToolCalls) {
+            OutputItems::refuseUnfinishedCalls($output);
+        }
+
+        $reply = new AssistantMessage(
             content: OutputItems::text($output),
             toolCalls: $finishReason === FinishReason::ToolCalls
-                ? ToolCallMap::map($this->extractFunctionCalls($data), $this->extractReasoningOutput($data))
+                ? ToolCallMap::map($this->extractFunctionCalls($data), $this->extractReasoningOutput($data), OutputItems::namesTokenLimit($data))
                 : [],
             additionalContent: OutputItems::replayContent($output, $finishReason),
-        ));
+        );
 
         if ($this->exceededMaxOutputTokens($data, $finishReason)) {
             throw new PrismException(sprintf(
@@ -85,6 +94,12 @@ class Structured
                 data_get($data, 'output.{last}.type', 'n/a'),
             ));
         }
+
+        OutputItems::refuseLostCalls($data, $finishReason);
+
+        MessageMap::refuseUnsendable($reply);
+
+        $request->addMessage($reply);
 
         return $finishReason === FinishReason::ToolCalls
             ? $this->handleToolCalls($data, $request, $response)
@@ -96,20 +111,16 @@ class Structured
      */
     protected function handleToolCalls(array $data, Request $request, ClientResponse $clientResponse): StructuredResponse
     {
-        $toolCalls = ToolCallMap::map($this->extractFunctionCalls($data));
+        $toolCalls = ToolCallMap::map($this->extractFunctionCalls($data), endedEarly: OutputItems::namesTokenLimit($data));
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $this->refuseUnsendableStep($request, $toolCalls, stepAdded: true);
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
         if ($approvalRequests !== []) {
             // Replace the assistant message appended in handle() with one
             // carrying the approval requests so the resume pass correlates them.
-            $messages = $request->messages();
-            array_pop($messages);
-            $request->setMessages($messages);
-            $request->addMessage(new AssistantMessage(
+            $request->replaceLastMessage(new AssistantMessage(
                 content: data_get($data, 'output.{last}.content.0.text') ?? '',
                 toolCalls: $toolCalls,
                 toolApprovalRequests: $approvalRequests,
@@ -155,6 +166,7 @@ class Structured
             ? ToolCallMap::map(
                 $this->extractFunctionCalls($data),
                 $this->extractReasoningOutput($data),
+                OutputItems::namesTokenLimit($data),
             )
             : [];
 
@@ -170,7 +182,7 @@ class Structured
                 rateLimits: $this->processRateLimits($clientResponse),
                 serviceTier: data_get($data, 'service_tier'),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [
                 ...Arr::whereNotNull([

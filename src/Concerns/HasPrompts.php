@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Concerns;
 
 use Illuminate\Contracts\View\View;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -65,9 +66,18 @@ trait HasPrompts
 
     /**
      * @param  SystemMessage[]  $messages
+     *
+     * @throws PrismException when an entry is not a SystemMessage
      */
     public function withSystemPrompts(array $messages): self
     {
+        foreach ($messages as $message) {
+            /** @var mixed $message what an app gives is not known here */
+            if (! $message instanceof SystemMessage) {
+                throw new PrismException('withSystemPrompts() takes only SystemMessage objects.');
+            }
+        }
+
         $this->systemPrompts = $messages;
 
         return $this;

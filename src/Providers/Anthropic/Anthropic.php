@@ -47,12 +47,15 @@ use Prism\Prism\Providers\Anthropic\Handlers\Files\Upload as FileUpload;
 use Prism\Prism\Providers\Anthropic\Handlers\Stream;
 use Prism\Prism\Providers\Anthropic\Handlers\Structured;
 use Prism\Prism\Providers\Anthropic\Handlers\Text;
+use Prism\Prism\Providers\Anthropic\Maps\MessageMap as AnthropicMessageMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 
@@ -95,9 +98,21 @@ class Anthropic extends Provider implements DescribesProjectedPayload
         return RequestPayloadMap::project($request, $mode);
     }
 
+    /**
+     * @internal Anthropic pairs a tool result by its call's id, and takes
+     * results only in the user turn right after the call.
+     */
+    #[\Override]
+    public function markRequestFormat(TextRequest|StructuredRequest $request): void
+    {
+        $request->pairsToolResultsBy(ToolCallIds::pairingFor(AnthropicMessageMap::class), userTurnClosesStep: true);
+    }
+
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        $this->markRequestFormat($request);
+
         $handler = new Text(
             $this->client(
                 $request->clientOptions(),
@@ -113,6 +128,8 @@ class Anthropic extends Provider implements DescribesProjectedPayload
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        $this->markRequestFormat($request);
+
         $handler = new Structured(
             $this->client(
                 $request->clientOptions(),
@@ -131,6 +148,8 @@ class Anthropic extends Provider implements DescribesProjectedPayload
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        $this->markRequestFormat($request);
+
         $handler = new Stream($this->client(
             $request->clientOptions(),
             $request->clientRetry(),
@@ -265,7 +284,7 @@ class Anthropic extends Provider implements DescribesProjectedPayload
     {
         return $this->baseClient()
             ->withHeaders(array_filter([
-                'x-api-key' => $this->apiKey,
+                'x-api-key' => ProviderKey::clean($this->apiKey),
                 'anthropic-version' => $this->apiVersion,
                 'anthropic-beta' => $betaFeatures ?? $this->betaFeatures,
             ]))

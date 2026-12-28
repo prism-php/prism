@@ -8,6 +8,7 @@ use Generator;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Collection;
+use Prism\Prism\Concerns\AdmitsSteps;
 use Prism\Prism\Concerns\ConfiguresClient;
 use Prism\Prism\Concerns\ConfiguresGeneration;
 use Prism\Prism\Concerns\ConfiguresModels;
@@ -28,6 +29,9 @@ use Prism\Prism\Streaming\Adapters\SSEAdapter;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Support\CacheHints;
+use Prism\Prism\Support\ConnectionErrors;
+use Prism\Prism\Support\ReplayPreflight;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
 use Prism\Prism\Tool;
@@ -37,6 +41,7 @@ use Throwable;
 
 class PendingRequest
 {
+    use AdmitsSteps;
     use ConfiguresClient;
     use ConfiguresGeneration;
     use ConfiguresModels;
@@ -70,7 +75,7 @@ class PendingRequest
         $context = Telemetry::start(TelemetryOperation::Text, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
         try {
-            $response = $this->provider->text($request);
+            $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->text($request));
 
             Telemetry::completed($context, $response, $response->finishReason, $response->usage);
 
@@ -127,10 +132,14 @@ class PendingRequest
             } catch (PrismException $mapped) {
                 throw $mapped->withStreamFailureUsage($failureUsage);
             }
-        } catch (Throwable $e) {
-            Telemetry::failed($context, $e);
+        } catch (Throwable $failure) {
+            try {
+                ConnectionErrors::replaceFrom(class_basename($this->provider), static fn () => throw $failure);
+            } catch (Throwable $e) {
+                Telemetry::failed($context, $e);
 
-            throw $e;
+                throw $e;
+            }
         } finally {
             Telemetry::end($context);
         }
@@ -161,6 +170,15 @@ class PendingRequest
         (new BroadcastAdapter($channels))($this->asStream(), $this, $callback);
     }
 
+    /**
+     * The key this request's provider pairs a tool result with its call by:
+     * ToolCallIds::BY_NAME, ToolCallIds::BY_ID or ToolCallIds::BY_CALL_ID.
+     */
+    public function toolResultPairing(): string
+    {
+        return $this->toRequest()->toolResultPairing();
+    }
+
     public function toRequest(): Request
     {
         if ($this->messages && $this->hasPrompt()) {
@@ -184,7 +202,7 @@ class PendingRequest
             );
         }
 
-        return new Request(
+        $request = new Request(
             model: $this->model,
             providerKey: $this->providerKey(),
             systemPrompts: $this->systemPrompts,
@@ -203,5 +221,15 @@ class PendingRequest
             providerTools: $this->providerTools,
             reasoningEnabled: $this->reasoningEnabled,
         );
+
+        $request->admitsStepsWith($this->stepAdmission);
+
+        // The request is checked by the key its format pairs a tool result by.
+        if (isset($this->provider)) {
+            $this->provider->markRequestFormat($request);
+            $request->isSentBy($this->providerKey(), ReplayPreflight::handlerOf($this->provider, $request));
+        }
+
+        return $request;
     }
 }

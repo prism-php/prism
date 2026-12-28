@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\OpenAI\ValueObjects;
 
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Providers\OpenAI\Support\StreamedFunctionCalls;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\ValueObjects\Usage;
 
@@ -21,8 +22,11 @@ class OpenAIStreamState extends StreamState
 
     protected ?Usage $stepUsage = null;
 
+    protected ?StreamedFunctionCalls $functionCalls = null;
+
     /**
-     * Completed output items from response.output_item.done, keyed by output index.
+     * Completed output items from response.output_item.done, keyed by output
+     * index. Function calls are held by functionCalls() instead.
      *
      * @param  array<string, mixed>  $item
      */
@@ -38,11 +42,19 @@ class OpenAIStreamState extends StreamState
      */
     public function outputItems(): array
     {
-        $items = $this->outputItems;
+        $placed = array_map(fn (int $index, array $item): array => [$index, $item], array_keys($this->outputItems), $this->outputItems);
 
-        ksort($items);
+        foreach ($this->functionCalls()->inOrder() as $call) {
+            $item = $call->outputItem();
 
-        return array_values($items);
+            if ($item !== null) {
+                $placed[] = [$call->index ?? PHP_INT_MAX, $item];
+            }
+        }
+
+        usort($placed, fn (array $a, array $b): int => $a[0] <=> $b[0]);
+
+        return array_column($placed, 1);
     }
 
     public function appendRefusal(string $partKey, string $delta): self
@@ -98,21 +110,10 @@ class OpenAIStreamState extends StreamState
         return $this->stepUsage;
     }
 
-    /**
-     * Completed function calls collected for this step, in output order.
-     *
-     * @return array<int, array<string, mixed>>
-     */
-    public function completedToolCalls(): array
+    /** The step's function calls, each held once. */
+    public function functionCalls(): StreamedFunctionCalls
     {
-        $toolCalls = array_filter(
-            $this->toolCalls(),
-            fn (array $toolCall): bool => ($toolCall['complete'] ?? false) === true
-        );
-
-        ksort($toolCalls);
-
-        return $toolCalls;
+        return $this->functionCalls ??= new StreamedFunctionCalls;
     }
 
     #[\Override]
@@ -125,6 +126,7 @@ class OpenAIStreamState extends StreamState
         $this->refusalParts = [];
         $this->terminalResponse = [];
         $this->stepUsage = null;
+        $this->functionCalls = null;
 
         return $this;
     }

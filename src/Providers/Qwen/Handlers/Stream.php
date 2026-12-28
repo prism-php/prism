@@ -10,6 +10,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
@@ -19,6 +20,7 @@ use Prism\Prism\Providers\Qwen\Maps\MessageMap;
 use Prism\Prism\Providers\Qwen\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Qwen\Maps\ToolMap;
 use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
@@ -34,6 +36,9 @@ use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\MessageFields;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -45,6 +50,7 @@ use Throwable;
 class Stream
 {
     use CallsTools;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     protected StreamState $state;
@@ -85,6 +91,10 @@ class Stream
 
         $text = '';
         $toolCalls = [];
+        $stepFinishReason = null;
+        $failed = false;
+        $lateUsage = null;
+        $thinkingOpen = false;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
             $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
@@ -113,10 +123,32 @@ class Stream
                 );
             }
 
+            // An error ends the reply: of what comes after it, only usage counts.
+            if ($failed) {
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
+
+                continue;
+            }
+
+            if (($error = $this->streamErrorEvent(in_array($data['code'] ?? null, [null, ''], true) ? $data['error'] ?? null : $data)) instanceof ErrorEvent) {
+                yield $error;
+
+                $failed = true;
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
+
+                continue;
+            }
+
+            $rawFinishReason = data_get($data, 'output.choices.0.finish_reason');
+
+            // A chunk before the last says "null".
+            if (is_string($rawFinishReason) && ! in_array($rawFinishReason, ['', 'null'], true)) {
+                $stepFinishReason = FinishReasonMap::map($rawFinishReason);
+            }
+
             if ($this->hasToolCalls($data)) {
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
 
-                $rawFinishReason = data_get($data, 'output.choices.0.finish_reason');
                 if ($rawFinishReason === 'tool_calls') {
                     if ($this->state->hasTextStarted() && $text !== '') {
                         $this->state->markTextCompleted();
@@ -163,6 +195,8 @@ class Stream
                     reasoningId: $this->state->reasoningId()
                 );
 
+                $thinkingOpen = true;
+
                 continue;
             }
 
@@ -174,6 +208,7 @@ class Stream
                 );
             }
 
+            $thinkingOpen = false;
             $content = $this->extractContentDelta($data);
             if ($content !== '') {
                 if ($this->state->shouldEmitTextStart()) {
@@ -198,7 +233,6 @@ class Stream
                 continue;
             }
 
-            $rawFinishReason = data_get($data, 'output.choices.0.finish_reason');
             if ($rawFinishReason !== null && $rawFinishReason !== 'null') {
                 $finishReason = FinishReasonMap::map($rawFinishReason);
 
@@ -229,7 +263,26 @@ class Stream
             }
         }
 
-        if ($toolCalls !== []) {
+        // Only a reply the server finished is acted on.
+        if (! $failed && ! $stepFinishReason instanceof FinishReason) {
+            yield $this->incompleteStreamEvent('Qwen');
+
+            $failed = true;
+        }
+
+        if ($failed) {
+            yield from $this->completeFailedBlocks($this->state, $thinkingOpen);
+
+            if ($lateUsage instanceof Usage) {
+                $this->state->addUsage($lateUsage);
+            }
+
+            $this->state->withFinishReason(FinishReason::Error);
+        } elseif ($stepFinishReason instanceof FinishReason) {
+            $this->state->withFinishReason($stepFinishReason);
+        }
+
+        if ($toolCalls !== [] && ! $failed && in_array($stepFinishReason, [FinishReason::Stop, FinishReason::ToolCalls], true)) {
             yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
 
             return;
@@ -240,6 +293,7 @@ class Stream
             id: EventID::generate(),
             timestamp: time(),
             usage: $this->state->takeStepUsage(),
+            finishReason: $failed ? FinishReason::Error : null,
         );
 
         yield $this->emitStreamEndEvent();
@@ -277,7 +331,22 @@ class Stream
         }
 
         try {
-            return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            $data = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+
+            if (in_array($data, [null, '', []], true)) {
+                return null;
+            }
+
+            // The choices stand under "output", and a piece is a "message".
+            if (! is_array($data) || array_is_list($data) || MessageFields::hidesField($data, ['output'])) {
+                throw PrismStreamDecodeException::unreadablePiece('Qwen');
+            }
+
+            if (isset($data['output'])) {
+                $data['output'] = $this->firstChoice($data['output'], 'Qwen', 'message');
+            }
+
+            return $data;
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('Qwen', $e))->withStreamFailureUsage($this->streamFailureUsage());
         }
@@ -301,7 +370,7 @@ class Stream
         $messageToolCalls = data_get($data, 'output.choices.0.message.tool_calls', []);
 
         foreach ($messageToolCalls as $toolCall) {
-            $index = data_get($toolCall, 'index', 0);
+            $index = ToolCallPieces::place($toolCalls, $toolCall, 'Qwen');
 
             if (! isset($toolCalls[$index])) {
                 $toolCalls[$index] = [
@@ -364,7 +433,7 @@ class Stream
      */
     protected function handleToolCalls(Request $request, string $text, array $toolCalls, int $depth): Generator
     {
-        $mappedToolCalls = $this->mapToolCalls($toolCalls);
+        $mappedToolCalls = ToolCallIds::receivedOnChat($this->mapToolCalls($toolCalls), $request->messages());
 
         foreach ($mappedToolCalls as $toolCall) {
             yield new ToolCallEvent(
@@ -377,7 +446,7 @@ class Stream
 
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream
@@ -418,8 +487,8 @@ class Stream
     protected function mapToolCalls(array $toolCalls): array
     {
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: ToolCallId::resolve(data_get($toolCall, 'id'), 'qwen'),
-            name: data_get($toolCall, 'name'),
+            id: ToolCallIds::receivedId(data_get($toolCall, 'id')),
+            name: ToolCallIds::receivedName(data_get($toolCall, 'name')),
             arguments: data_get($toolCall, 'arguments'),
         ), $toolCalls);
     }

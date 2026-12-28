@@ -16,9 +16,15 @@ trait HasTools
 
     /**
      * @param  array<int, Tool>  $tools
+     *
+     * @throws \InvalidArgumentException for a tool with no name
      */
     public function withTools(array $tools): self
     {
+        foreach ($tools as $tool) {
+            Tool::assertNamed($tool->name());
+        }
+
         $this->tools = array_values(array_filter(
             $tools,
             fn (Tool $tool): bool => ! $tool instanceof LaravelMcpTool || $tool->eligibleForRegistration()

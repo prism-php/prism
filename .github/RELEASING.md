@@ -19,7 +19,11 @@ GitHub release and flag a bad tag; it cannot prevent or undo that publication.
 - [ ] Confirm successful Tests, PHPStan, Formatting, Require Checker and
   **strict Factcheck** CI runs on the exact candidate SHA. A successful run on a
   previous commit or a PR merge commit is insufficient. After reconciling the
-  shared lock, rerun Factcheck on the candidate using workflow_dispatch.
+  shared lock, write the id of that prism-parity commit into
+  `.github/workflows/factcheck.yml`; that is part of the candidate.
+- [ ] Ask the release guard, before the tag, with the candidate and the name the
+  tag will have. Both commands have to end with 0; each required workflow needs
+  a green run for a push of exactly this commit, and none may be unfinished.
 - [ ] Complete the prerelease security audit and obtain release approval.
   Only the approved candidate may be tagged. Any candidate change repeats the
   review and CI steps.
@@ -29,8 +33,11 @@ From the Prism repository root, with prism-parity checked out beside it:
 ```sh
 node ../prism-parity/tools/factcheck.mjs --repo . --map
 node .github/scripts/factcheck.mjs reconcile ../prism-parity FULL_REVIEWED_SHA
-node --test .github/scripts/factcheck.test.mjs .github/scripts/release-factcheck.test.mjs
+node --test .github/scripts/factcheck.test.mjs .github/scripts/release-guard.test.mjs .github/scripts/workflows.test.mjs
 node .github/scripts/factcheck.mjs check ../prism-parity
+export GITHUB_REPOSITORY=Particle-Academy/prism GITHUB_SHA=FULL_CANDIDATE_SHA GITHUB_REF_NAME=vX.Y.Z
+node .github/scripts/release-guard.mjs commit
+node .github/scripts/release-guard.mjs runs
 ```
 
 The manual helper requires the supplied SHA to equal HEAD and a clean Prism

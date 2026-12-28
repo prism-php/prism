@@ -21,7 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # BEFORE the install. `ramsey/composer-install` resolves and installs the
       # whole dependency tree, which is an install performed by an ACTION — a thing
@@ -29,7 +31,7 @@ jobs:
       # whether a `run:` string contained an install command. 27 jobs passed both
       # audits green on that question.
       - name: Fetch the third-party allowlist
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Particle-Academy/.github
           ref: 3ea248be6bbb57b4ccf258fb17d1a64608fce732
@@ -100,14 +102,17 @@ jobs:
           node -e "require('node:fs').rmSync('.third-party-allowlist',{recursive:true,force:true})"
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ env.phpv }}
           coverage: none
-          tools: composer-require-checker
+          # Runs on PHP 8.2. 4.18.0 needs a library that Composer refuses because of
+          # a security advisory. Without a version each run
+          # takes whatever is newest that day.
+          tools: composer-require-checker:4.17.0
 
       - name: Install composer dependencies
-        uses: ramsey/composer-install@v3
+        uses: ramsey/composer-install@a8d0d959dab41457692a5e2041bd9b757a119e3f # 3.2.1
 
       - name: Check declared dependencies match used symbols
         run: composer-require-checker check --config-file=composer-require-checker.json composer.json

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\DeepSeek\Maps;
 
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\ToolCall;
 
 class ToolCallMap
@@ -15,8 +16,8 @@ class ToolCallMap
     public static function map(array $toolCalls): array
     {
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
-            name: data_get($toolCall, 'function.name'),
+            id: ToolCallIds::receivedId(data_get($toolCall, 'id')),
+            name: ToolCallIds::receivedName(data_get($toolCall, 'function.name')),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);
     }

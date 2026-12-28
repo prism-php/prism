@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
@@ -30,9 +31,12 @@ use Prism\Prism\Streaming\Events\TextCompleteEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
+use Prism\Prism\Streaming\RepeatedToolCall;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -45,6 +49,7 @@ use Throwable;
 class Stream
 {
     use CallsTools, ProcessRateLimits;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     protected StreamState $state;
@@ -87,6 +92,8 @@ class Stream
         $text = '';
         $refusal = '';
         $toolCalls = [];
+        $failed = false;
+        $lateUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
             $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
@@ -117,8 +124,18 @@ class Stream
                 );
             }
 
+            // An error ends the reply: of what comes after it, only usage counts.
+            if ($failed) {
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
+
+                continue;
+            }
+
             if ($this->hasError($data)) {
                 yield from $this->handleErrors($data, $request);
+
+                $failed = true;
+                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
             }
@@ -217,6 +234,13 @@ class Stream
                 if ($usage instanceof Usage) {
                     $this->state->addUsage($usage);
                 }
+
+                // `stop`: the text of its chunk comes before the calls.
+                if (ToolCallPieces::endWith($finishReason, $toolCalls)) {
+                    yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+
+                    return;
+                }
             }
         }
 
@@ -226,12 +250,25 @@ class Stream
             throw (new PrismRefusalException($refusal))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
+        $failed = $failed || (yield from $this->otherChoicesOnly('OpenAI')) instanceof FinishReason;
+
+        if ($failed) {
+            yield from $this->completeFailedBlocks($this->state);
+
+            if ($lateUsage instanceof Usage) {
+                $this->state->addUsage($lateUsage);
+            }
+
+            $this->state->withFinishReason(FinishReason::Error);
+        }
+
         // Emit step finish before stream end
         $this->state->markStepFinished();
         yield new StepFinishEvent(
             id: EventID::generate(),
             timestamp: time(),
             usage: $this->state->takeStepUsage(),
+            finishReason: $failed ? FinishReason::Error : null,
         );
 
         yield $this->emitStreamEndEvent();
@@ -261,14 +298,14 @@ class Stream
             return null;
         }
 
-        $line = trim(substr($line, strlen('data: ')));
+        $line = trim(substr($line, strlen('data:')));
 
         if ($line === '' || $line === '[DONE]') {
             return null;
         }
 
         try {
-            return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            return $this->firstChoice(json_decode($line, true, flags: JSON_THROW_ON_ERROR), 'OpenAI');
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('OpenAI', $e))->withStreamFailureUsage($this->streamFailureUsage());
         }
@@ -281,22 +318,15 @@ class Stream
      */
     protected function extractToolCalls(array $data, array $toolCalls): array
     {
-        foreach (data_get($data, 'choices.0.delta.tool_calls') ?? [] as $position => $toolCall) {
-            $index = data_get($toolCall, 'index', $position);
+        foreach (data_get($data, 'choices.0.delta.tool_calls') ?? [] as $toolCall) {
+            $index = ToolCallPieces::place($toolCalls, $toolCall, 'OpenAI');
+
             if ($name = data_get($toolCall, 'function.name')) {
                 $toolCalls[$index]['name'] = $name;
-                $toolCalls[$index]['arguments'] = '';
             }
-            $toolCalls[$index]['id'] = ToolCallId::remember($toolCalls[$index]['id'] ?? null, data_get($toolCall, 'id'));
 
-            $arguments = data_get($toolCall, 'function.arguments');
-
-            if (! is_null($arguments)) {
-                if (! isset($toolCalls[$index]['arguments'])) {
-                    $toolCalls[$index]['arguments'] = '';
-                }
-                $toolCalls[$index]['arguments'] = ToolCall::appendArgumentFragment($toolCalls[$index]['arguments'], $arguments);
-            }
+            $toolCalls[$index]['id'] = ToolCallId::remember($toolCalls[$index]['id'], data_get($toolCall, 'id'));
+            $toolCalls[$index]['arguments'] = RepeatedToolCall::arguments($toolCalls[$index]['arguments'], data_get($toolCall, 'function.name'), data_get($toolCall, 'function.arguments'));
         }
 
         return $toolCalls;
@@ -312,7 +342,7 @@ class Stream
         array $toolCalls,
         int $depth
     ): Generator {
-        $mappedToolCalls = $this->mapToolCalls($toolCalls);
+        $mappedToolCalls = ToolCallIds::receivedOnChat($this->mapToolCalls($toolCalls), $request->messages());
 
         // Emit tool call events
         foreach ($mappedToolCalls as $toolCall) {
@@ -326,7 +356,7 @@ class Stream
 
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream
@@ -379,8 +409,8 @@ class Stream
                 }
 
                 return new ToolCall(
-                    ToolCallId::resolve(data_get($toolCall, 'id'), 'openai'),
-                    data_get($toolCall, 'name'),
+                    ToolCallIds::receivedId(data_get($toolCall, 'id')),
+                    ToolCallIds::receivedName(data_get($toolCall, 'name')),
                     $arguments,
                 );
             })
@@ -400,7 +430,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return data_get($data, 'error') !== null;
+        return ! in_array($data['error'] ?? null, [null, false, ''], true);
     }
 
     /**
@@ -483,21 +513,10 @@ class Stream
      */
     protected function handleErrors(array $data, Request $request): Generator
     {
-        $error = data_get($data, 'error', []);
-        $type = data_get($error, 'type', 'unknown_error');
-        $message = data_get($error, 'message', 'No error message provided');
+        $error = $this->streamErrorEvent($data['error'] ?? null);
 
-        if ($type === 'rate_limit_exceeded') {
-            throw (new PrismRateLimitedException([]))->withStreamFailureUsage($this->streamFailureUsage());
+        if ($error instanceof ErrorEvent) {
+            yield $error;
         }
-
-        yield new ErrorEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            errorType: $type,
-            message: $message,
-            recoverable: false,
-            failureUsage: $this->streamFailureUsage(),
-        );
     }
 }

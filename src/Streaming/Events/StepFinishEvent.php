@@ -12,6 +12,7 @@ readonly class StepFinishEvent extends StreamEvent
 {
     /**
      * @param  array<string, mixed>  $additionalContent
+     * @param  list<string>  $droppedToolCallIds  calls of this step that a ToolCallEvent told of and that the finished reply does not hold
      */
     public function __construct(
         string $id,
@@ -19,6 +20,7 @@ readonly class StepFinishEvent extends StreamEvent
         public ?Usage $usage = null,        // Token usage information
         public array $additionalContent = [],
         public ?FinishReason $finishReason = null,
+        public array $droppedToolCallIds = [],
     ) {
         parent::__construct($id, $timestamp);
     }
@@ -43,6 +45,7 @@ readonly class StepFinishEvent extends StreamEvent
                 'cache_write_5m_input_tokens' => $this->usage->cacheWrite5mInputTokens,
                 'cache_write_1h_input_tokens' => $this->usage->cacheWrite1hInputTokens,
             ] : null,
+            ...($this->droppedToolCallIds === [] ? [] : ['dropped_tool_call_ids' => $this->droppedToolCallIds]),
         ];
     }
 }

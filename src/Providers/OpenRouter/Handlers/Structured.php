@@ -19,12 +19,15 @@ use Prism\Prism\Providers\OpenRouter\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\OpenRouter\Maps\MessageMap;
 use Prism\Prism\Providers\OpenRouter\ResponseBuilders\StructuredResponseBuilder as ResponseBuilder;
 use Prism\Prism\Providers\OpenRouter\ValueObjects\Billing;
+use Prism\Prism\Streaming\ToolCallPieces;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
+use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 
 class Structured
@@ -51,7 +54,9 @@ class Structured
 
         $this->validateResponse($data);
 
-        return match ($this->mapFinishReason($data)) {
+        $finishReason = $this->mapFinishReason($data);
+
+        return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
             default => $this->handleStop($data, $request),
         };
@@ -102,11 +107,11 @@ class Structured
      */
     protected function handleToolCalls(array $data, Request $request): StructuredResponse
     {
-        $toolCalls = ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', []));
+        $toolCalls = ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages());
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests, $request);
 
         $request = $request->addMessage(new AssistantMessage(
             data_get($data, 'choices.0.message.content') ?? '',
@@ -119,10 +124,14 @@ class Structured
 
         // The step ends with the assistant message and its results, as the
         // Anthropic handler's does, so a resume can start from its messages.
-        $this->addStep($data, $request, $toolResults);
+        $this->addStep($data, $request, $toolResults, toolCalls: $toolCalls);
 
         if (! $hasPendingToolCalls && $this->shouldContinue($request)) {
             return $this->handle($request);
+        }
+
+        if ($this->mapFinishReason($data) === FinishReason::Stop) {
+            $this->responseBuilder->keepDocument();
         }
 
         return $this->responseBuilder->toResponse();
@@ -157,21 +166,22 @@ class Structured
     /**
      * @param  array<string, mixed>  $data
      * @param  array<int, ToolResult>  $toolResults
+     * @param  array<int, ToolCall>|null  $toolCalls  the calls as received, ids given once
      */
-    protected function addStep(array $data, Request $request, array $toolResults = []): void
+    protected function addStep(array $data, Request $request, array $toolResults = [], ?array $toolCalls = null): void
     {
         $this->responseBuilder->addStep(new Step(
             text: data_get($data, 'choices.0.message.content') ?? '',
-            finishReason: $this->mapFinishReason($data),
+            finishReason: $toolCalls === null ? $this->mapFinishReason($data) : FinishReason::ToolCalls,
             usage: $this->mapUsage((array) data_get($data, 'usage', [])),
             meta: new Meta(
                 id: data_get($data, 'id', ''),
                 model: data_get($data, 'model', $request->model()),
             ),
-            messages: $request->messages(),
+            messages: $request->storedMessages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: [...$this->extractReasoning($data), 'openrouter_billing' => Billing::fromUsage((array) data_get($data, 'usage', []))],
-            toolCalls: ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])),
+            toolCalls: $toolCalls ?? ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages()),
             providerToolCalls: [],
             toolResults: $toolResults,
             raw: $data,
