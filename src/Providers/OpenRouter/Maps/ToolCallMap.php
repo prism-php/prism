@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\OpenRouter\Maps;
 
-use Prism\Prism\Exceptions\PrismException;
+use JsonException;
 use Prism\Prism\ValueObjects\ToolCall;
 
 class ToolCallMap
@@ -16,37 +16,34 @@ class ToolCallMap
     public static function map(array $toolCalls): array
     {
         return array_map(function (array $toolCall): ToolCall {
-            $rawArguments = (string) $toolCall['function']['arguments'];
+            $rawArguments = $toolCall['function']['arguments'] ?? '';
 
-            if ($rawArguments === '') {
+            if (is_array($rawArguments)) {
                 return new ToolCall(
                     id: $toolCall['id'],
                     name: $toolCall['function']['name'],
-                    arguments: [],
+                    arguments: $rawArguments,
                 );
             }
+
+            $rawArguments = (string) $rawArguments;
+            $decoded = json_decode($rawArguments, true);
+
+            $mapped = new ToolCall(
+                id: $toolCall['id'],
+                name: $toolCall['function']['name'],
+                arguments: trim(is_string($decoded) ? $decoded : $rawArguments),
+            );
 
             try {
-                $arguments = json_decode(
-                    $rawArguments,
-                    true,
-                    flags: JSON_THROW_ON_ERROR
-                );
-            } catch (\JsonException) {
-                throw PrismException::providerResponseError(
-                    'OpenRouter Error: Invalid tool call arguments JSON'
-                );
-            }
-
-            if (! is_array($arguments)) {
-                throw PrismException::providerResponseError(
-                    'OpenRouter Error: Tool call arguments must be a JSON object'
-                );
+                $arguments = $mapped->arguments();
+            } catch (JsonException) {
+                $arguments = ['raw' => $rawArguments];
             }
 
             return new ToolCall(
-                id: $toolCall['id'],
-                name: $toolCall['function']['name'],
+                id: $mapped->id,
+                name: $mapped->name,
                 arguments: $arguments,
             );
         }, $toolCalls);
