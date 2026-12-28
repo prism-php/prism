@@ -122,6 +122,8 @@ class Stream
                     );
                 }
 
+                $this->state->appendThinking($reasoningDelta);
+
                 yield new ThinkingEvent(
                     id: EventID::generate(),
                     timestamp: time(),
@@ -402,7 +404,13 @@ class Stream
             finishReason: FinishReason::ToolCalls,
         );
 
-        $request->addMessage(new AssistantMessage($text, $mappedToolCalls));
+        // DeepSeek rejects a later request whose tool call turn lacks the reasoning that led to it
+        $reasoningContent = $this->state->currentThinking();
+        $request->addMessage(new AssistantMessage(
+            $text,
+            $mappedToolCalls,
+            $reasoningContent !== '' ? ['reasoning_content' => $reasoningContent] : []
+        ));
         $request->addMessage(new ToolResultMessage($toolResults));
         $request->resetToolChoice();
 
@@ -437,7 +445,7 @@ class Stream
     protected function sendRequest(Request $request): Response
     {
         /** @var Response $response */
-        $response = $this->client->post(
+        $response = $this->client->withOptions(['stream' => true])->post(
             'chat/completions',
             array_merge(
                 // Provider options go first so the request settings below always win.

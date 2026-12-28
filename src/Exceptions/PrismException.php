@@ -6,6 +6,7 @@ namespace Prism\Prism\Exceptions;
 
 use Exception;
 use Prism\Prism\ValueObjects\ToolCall;
+use Psr\Http\Message\UriInterface;
 use Throwable;
 
 class PrismException extends Exception
@@ -103,6 +104,18 @@ class PrismException extends Exception
             '%s is not supported by %s',
             ucfirst($method),
             $provider,
+        ));
+    }
+
+    public static function crossOriginRedirect(UriInterface $from, UriInterface $to): self
+    {
+        $origin = fn (UriInterface $uri): string => $uri->getScheme().'://'.$uri->getHost()
+            .($uri->getPort() === null ? '' : ':'.$uri->getPort());
+
+        return new self(sprintf(
+            'Refused to follow a redirect from %s to %s. If you trust that host, set it as the provider url.',
+            $origin($from),
+            $origin($to),
         ));
     }
 }

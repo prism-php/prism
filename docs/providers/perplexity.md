@@ -31,8 +31,9 @@ Sonar models support image analysis through direct image uploads. You can includ
 3. `AssistantMessage`
 
 ### Additional fields
-Perplexity outputs additional fields in the response, such as `citations`, `search_results`, and the `reasoning` that is extracted from the model response. These fields are exposed in the response object
-via the property `additionalFields`. e.g `$response->additionalFields['citations']`.
+Perplexity returns fields such as `citations`, `search_results`, and `reasoning`. In text and structured responses, read them through `$response->additionalContent`.
+
+With `asStream()`, Prism emits a `CitationEvent` for each source after the text completes. The same sources are in `StreamEndEvent::$citations`. Each citation's `additionalContent['citationIndex']` is the one-based number used by markers such as `[1]` in the answer. Search result titles and snippets are included when available.
 
 ### Token Usage
 

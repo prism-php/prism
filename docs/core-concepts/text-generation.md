@@ -266,7 +266,7 @@ foreach ($response->messages as $message) {
 | `ToolCalls` | The model called tools and `maxSteps` ran out before it finished |
 | `Length` | The output hit `maxTokens` (or the model's context window or message limit) |
 | `Refusal` | The model declined the request |
-| `ContentFilter` | The provider filtered the output |
+| `ContentFilter` | The provider filtered the output, or blocked the prompt |
 | `Pause` | The provider paused a long-running turn, such as a server-side tool that's still working. Prism resumes it for you, so you only see `Pause` when `maxSteps` runs out. Raise `maxSteps`, or continue from `$response->messages` |
 | `Error` | The provider reported a failure |
 | `Other`, `Unknown` | Anything else. The provider's raw value is usually in `additionalContent` |

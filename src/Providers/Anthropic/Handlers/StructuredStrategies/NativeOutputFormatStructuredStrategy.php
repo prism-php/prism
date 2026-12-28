@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies;
 
 use Illuminate\Http\Client\Response as HttpResponse;
+use Illuminate\Support\Arr;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Structured\Response as PrismResponse;
 
@@ -32,7 +33,7 @@ class NativeOutputFormatStructuredStrategy extends AnthropicStructuredStrategy
 
     public function mutateResponse(HttpResponse $httpResponse, PrismResponse $prismResponse): PrismResponse
     {
-        $structured = json_decode($prismResponse->text, associative: true) ?? [];
+        $structured = json_decode($this->lastText($httpResponse), associative: true) ?? [];
 
         return new PrismResponse(
             steps: $prismResponse->steps,
@@ -43,6 +44,22 @@ class NativeOutputFormatStructuredStrategy extends AnthropicStructuredStrategy
             meta: $prismResponse->meta,
             additionalContent: $prismResponse->additionalContent
         );
+    }
+
+    /**
+     * Claude can write text around a server tool call, in blocks of its own, so
+     * the JSON is in the last text block.
+     *
+     * @link https://platform.claude.com/docs/en/build-with-claude/structured-outputs#considerations
+     */
+    protected function lastText(HttpResponse $httpResponse): string
+    {
+        $lastTextBlock = Arr::last(
+            $httpResponse->json('content') ?? [],
+            fn (array $content): bool => data_get($content, 'type') === 'text'
+        );
+
+        return (string) data_get($lastTextBlock, 'text', '');
     }
 
     protected function checkStrategySupport(): void

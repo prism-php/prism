@@ -89,9 +89,17 @@ class PrismChatController
 
     protected function error(Throwable $e): Response
     {
+        $isServerError = $e instanceof PrismServerException;
+
+        if (! $isServerError) {
+            report($e);
+        }
+
         return response()->json([
             'error' => [
-                'message' => $e->getMessage(),
+                'message' => $isServerError
+                    ? $e->getMessage()
+                    : 'The server had an error while processing your request.',
             ],
         ], Response::HTTP_INTERNAL_SERVER_ERROR);
     }

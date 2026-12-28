@@ -32,7 +32,7 @@ Prism includes a global request timeout that applies to all provider HTTP reques
 'request_timeout' => env('PRISM_REQUEST_TIMEOUT', 30),
 ```
 
-This timeout applies to both the connection and the overall request duration. If you're working with providers that need more time for complex operations, increase this value accordingly.
+This timeout applies to both the connection and the overall request duration. If you're working with providers that need more time for complex operations, increase this value accordingly. For streamed responses, it limits how long Prism waits for the provider to start responding, not how long the stream can run.
 
 Request timeouts can also be set by using the `withClientOptions()` method.
 
@@ -88,6 +88,10 @@ PROVIDER_URL=https://custom-endpoint.com
 > [!NOTE]
 > Remember to always refer to your chosen provider's documentation pages for the most up-to-date configuration options and requirements specific to that provider.
 
+## Redirects
+
+Prism only follows a redirect from a provider when it stays on the same scheme, host and port. A redirect anywhere else throws a `PrismException`, so your API key and prompt never reach the other host. If you use a gateway that redirects, set `url` to the final address.
+
 ## Overriding config in your code
 
 You can override config in your code in two ways:
@@ -113,3 +117,6 @@ $response = Prism::text()
     ->withPrompt('Explain quantum computing.')
     ->asText();
 ```
+
+> [!WARNING]
+> Overrides are merged with your config, so if you only pass a `url`, Prism sends your configured API key to it. Never build that URL from user input, and pass an `api_key` along with it when the host needs a different key.

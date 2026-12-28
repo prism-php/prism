@@ -504,12 +504,13 @@ describe('provider tools', function (): void {
             ->asText();
 
         expect($response->additionalContent)->toHaveKey('citations');
-        expect($response->additionalContent['citations'])->toHaveCount(6);
+        expect($response->additionalContent['citations'])->toHaveCount(9);
 
-        $concatenatedPartLength = collect($response->additionalContent['citations'])
-            ->sum(fn (MessagePartWithCitations $messagePart): int => strlen($messagePart->outputText));
+        $concatenatedParts = collect($response->additionalContent['citations'])
+            ->map(fn (MessagePartWithCitations $messagePart): string => $messagePart->outputText)
+            ->implode('');
 
-        expect(strlen($response->text))->toBe($concatenatedPartLength);
+        expect($concatenatedParts)->toBe($response->text);
 
         expect($response->additionalContent['citations'][1]->citations)->toHaveCount(1);
         expect($response->additionalContent['citations'][1]->citations[0])
@@ -863,4 +864,22 @@ it('reports a CONTINUATION finish as Length so truncation is visible', function 
         ->asText();
 
     expect($response->finishReason)->toBe(FinishReason::Length);
+});
+
+it('reports a blocked prompt as ContentFilter', function (): void {
+    Http::fake([
+        '*' => Http::response([
+            'promptFeedback' => ['blockReason' => 'PROHIBITED_CONTENT'],
+            'usageMetadata' => ['promptTokenCount' => 7, 'totalTokenCount' => 7],
+            'modelVersion' => 'gemini-2.5-flash',
+        ]),
+    ])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::Gemini, 'gemini-2.5-flash')
+        ->withPrompt('A prompt Gemini blocks')
+        ->asText();
+
+    expect($response->finishReason)->toBe(FinishReason::ContentFilter);
+    expect($response->text)->toBe('');
 });

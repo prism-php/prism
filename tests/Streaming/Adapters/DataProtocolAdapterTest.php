@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Exceptions;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Streaming\Adapters\DataProtocolAdapter;
@@ -241,7 +242,7 @@ it('handles JSON encoding errors gracefully', function (): void {
 
         // Should output error event instead of throwing exception
         expect($capturedOutput)->toContain('data: {"type":"error"');
-        expect($capturedOutput)->toContain('Failed to encode event data as JSON');
+        expect($capturedOutput)->toContain('"errorText":"An error occurred while generating the response."');
         expect($capturedOutput)->toContain('data: [DONE]');
     } finally {
         fclose($outputBuffer);
@@ -363,7 +364,9 @@ it('converts events to correct data protocol format', function (): void {
     }
 });
 
-it('catches exceptions during streaming and outputs error event', function (): void {
+it('sends a general error and reports the exception when a stream throws', function (): void {
+    Exceptions::fake();
+
     $eventsBeforeError = [
         new StreamStartEvent('evt-1', 1640995200, 'claude-3', 'anthropic'),
         new TextDeltaEvent('evt-2', 1640995201, 'Hello', 'msg-456'),
@@ -395,7 +398,10 @@ it('catches exceptions during streaming and outputs error event', function (): v
 
         // Verify error event was output
         expect($capturedOutput)->toContain('data: {"type":"error"');
-        expect($capturedOutput)->toContain('"errorText":"API connection failed"');
+        expect($capturedOutput)->toContain('"errorText":"An error occurred while generating the response."');
+        expect($capturedOutput)->not->toContain('API connection failed');
+
+        Exceptions::assertReported(fn (RuntimeException $reported): bool => $reported === $exception);
 
         // Verify stream was properly terminated
         expect($capturedOutput)->toContain('data: [DONE]');
@@ -428,7 +434,7 @@ it('catches exceptions at the start of streaming and outputs error event', funct
 
         // Verify error event was output
         expect($capturedOutput)->toContain('data: {"type":"error"');
-        expect($capturedOutput)->toContain('"errorText":"Authentication failed"');
+        expect($capturedOutput)->toContain('"errorText":"An error occurred while generating the response."');
 
         // Verify stream was properly terminated
         expect($capturedOutput)->toContain('data: [DONE]');
@@ -467,7 +473,8 @@ it('handles Prism exceptions during streaming gracefully', function (): void {
 
         // Verify error was captured and output as SSE event
         expect($capturedOutput)->toContain('data: {"type":"error"');
-        expect($capturedOutput)->toContain('Rate limit exceeded');
+        expect($capturedOutput)->toContain('"errorText":"An error occurred while generating the response."');
+        expect($capturedOutput)->not->toContain('Rate limit exceeded');
 
         // Verify proper termination
         expect($capturedOutput)->toEndWith("data: [DONE]\n\n");

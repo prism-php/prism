@@ -18,7 +18,7 @@ Prism has begun rolling out more specific exceptions as use cases arise.
 
 Prism currently supports three exceptions based on provider feedback:
 
-- `PrismRateLimitedException` where you have hit a rate limit or quota (see [Handling rate limits](/advanced/rate-limits.html) for more info).
+- `PrismRateLimitedException` where you have hit a rate limit or quota (see [Handling rate limits](/advanced/rate-limits.html) for more info). When it comes from an HTTP 429 response, `getPrevious()` returns the original `RequestException`, so you can read the provider's error body.
 - `PrismProviderOverloadedException` where the provider is unable to fulfil your request due to capacity issues.
 - `PrismRequestTooLargeException` where your request is too large.
 

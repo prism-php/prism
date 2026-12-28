@@ -434,6 +434,32 @@ describe('Structured output with tools for Anthropic', function (): void {
         expect($response->providerToolCalls[0]->status)->toBe('completed');
     });
 
+    it('reads the structured output from the last text block when Claude writes text before a provider tool call', function (): void {
+        FixtureResponse::fakeResponseSequence('*', 'anthropic/structured-with-provider-tool-native-text-first');
+
+        $schema = new ObjectSchema(
+            'weather_analysis',
+            'Analysis of weather conditions',
+            [
+                new StringSchema('summary', 'A summary of the weather', true),
+                new StringSchema('recommendation', 'A recommendation based on weather', true),
+            ],
+            ['summary', 'recommendation']
+        );
+
+        $response = Prism::structured()
+            ->using(Provider::Anthropic, 'claude-sonnet-4-6')
+            ->withSchema($schema)
+            ->withProviderTools([new ProviderTool(type: 'web_search_20250305', name: 'web_search')])
+            ->withPrompt('What is the weather in San Francisco and should I wear a coat?')
+            ->asStructured();
+
+        expect($response->structured)->toBe([
+            'summary' => 'Currently 65°F and partly cloudy in San Francisco with light westerly winds.',
+            'recommendation' => 'Light layers recommended - a light jacket should suffice for the mild conditions.',
+        ]);
+    });
+
     it('can generate structured output with provider tools using tool calling mode', function (): void {
         FixtureResponse::fakeResponseSequence('*', 'anthropic/structured-with-provider-tool-toolcalling');
 

@@ -50,6 +50,21 @@ it('handles rate limit errors (429)', function (): void {
         ->toThrow(PrismRateLimitedException::class);
 });
 
+it('keeps the request exception as the previous of a rate limit error', function (): void {
+    $exception = new RequestException(new Response(new PsrResponse(429, [], json_encode([
+        'error' => ['type' => 'rate_limit_error', 'message' => 'Rate limit exceeded'],
+    ]))));
+
+    try {
+        $this->provider->handleRequestException('claude-3-opus', $exception);
+
+        $this->fail('PrismRateLimitedException was not thrown');
+    } catch (PrismRateLimitedException $e) {
+        expect($e->getPrevious())->toBe($exception)
+            ->and($e->getPrevious()->response->json('error.type'))->toBe('rate_limit_error');
+    }
+});
+
 it('handles provider overloaded errors (529)', function (): void {
     $mockResponse = createAnthropicMockResponse(529, []);
     $exception = new RequestException($mockResponse);
