@@ -44,6 +44,13 @@ class LaravelMcpTool extends Tool
 
         $request = new Request($args);
 
+        $container = Container::getInstance();
+        $hadParentRequest = $container->bound('mcp.request');
+        $parentRequest = $hadParentRequest ? $container->make('mcp.request') : null;
+
+        // Laravel MCP fills the Request subclasses it resolves from this binding
+        $container->instance('mcp.request', $request);
+
         try {
             // Called through the container like Laravel MCP does, so handle() can type-hint other dependencies
             /**
@@ -54,6 +61,12 @@ class LaravelMcpTool extends Tool
             $response = Container::getInstance()->call([$this->tool, 'handle'], [Request::class => $request]);
         } catch (ValidationException $validationException) {
             $response = Response::error(ValidationMessages::from($validationException));
+        } finally {
+            if ($hadParentRequest) {
+                $container->instance('mcp.request', $parentRequest);
+            } else {
+                $container->forgetInstance('mcp.request');
+            }
         }
 
         if ($response instanceof ResponseFactory) {

@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Auth;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
+use Laravel\Mcp\Server\McpServiceProvider;
 use Laravel\Mcp\Server\Tool as McpTool;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
@@ -19,6 +20,14 @@ use Prism\Prism\Facades\Tool;
 use Prism\Prism\Testing\TextResponseFake;
 use Prism\Prism\Tool as PrismTool;
 use Prism\Prism\Tools\LaravelMcpTool;
+
+class CityRequest extends Request
+{
+    public function city(): string
+    {
+        return $this->get('city');
+    }
+}
 
 it('can handle a tool that returns a Response', function (): void {
     $mcpTool = new class extends McpTool
@@ -159,6 +168,78 @@ it('resolves the dependencies of the handle method from the container', function
 
     expect($tool->handle(city: 'Paris'))->toBe('Weather App: Paris');
 });
+
+it('passes the arguments to a tool that type-hints a Request subclass', function (): void {
+    app()->register(McpServiceProvider::class);
+
+    $mcpTool = new class extends McpTool
+    {
+        protected string $name = 'weather-tool';
+
+        protected string $description = 'A tool with its own request class';
+
+        public function handle(CityRequest $request): Response
+        {
+            return Response::text('Weather in '.$request->city());
+        }
+
+        public function schema(JsonSchema $schema): array
+        {
+            return [
+                'city' => $schema->string()->required(),
+            ];
+        }
+    };
+
+    $tool = new LaravelMcpTool($mcpTool);
+
+    expect($tool->handle(city: 'Paris'))->toBe('Weather in Paris');
+});
+
+it('restores the current MCP request after a call', function (?Request $parentRequest, bool $throws): void {
+    if ($parentRequest instanceof Request) {
+        app()->instance('mcp.request', $parentRequest);
+    }
+
+    $mcpTool = new class($throws) extends McpTool
+    {
+        protected string $name = 'weather-tool';
+
+        protected string $description = 'A tool that may throw';
+
+        public function __construct(private readonly bool $throws) {}
+
+        public function handle(Request $request): Response
+        {
+            throw_if($this->throws, \RuntimeException::class, 'Weather service is down');
+
+            return Response::text('Sunny');
+        }
+
+        public function schema(JsonSchema $schema): array
+        {
+            return [
+                'city' => $schema->string()->required(),
+            ];
+        }
+    };
+
+    $tool = (new LaravelMcpTool($mcpTool))->withoutErrorHandling();
+
+    if ($throws) {
+        expect(fn (): mixed => $tool->handle(city: 'Paris'))->toThrow(\RuntimeException::class, 'Weather service is down');
+    } else {
+        expect($tool->handle(city: 'Paris'))->toBe('Sunny');
+    }
+
+    expect(app()->bound('mcp.request') ? app('mcp.request') : null)->toBe($parentRequest);
+})->with([
+    'inside another MCP request' => [new Request(['city' => 'London'])],
+    'outside an MCP request' => [null],
+])->with([
+    'when the tool succeeds' => [false],
+    'when the tool throws' => [true],
+]);
 
 it('excludes tools whose shouldRegister returns false', function (): void {
     $mcpTool = new class extends McpTool
