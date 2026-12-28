@@ -328,8 +328,14 @@ class Stream
      */
     protected function extractToolCalls(array $data, array $toolCalls): array
     {
-        foreach (data_get($data, 'message.tool_calls', []) as $index => $toolCall) {
-            if ($name = data_get($toolCall, 'function.name')) {
+        foreach (data_get($data, 'message.tool_calls', []) as $toolCall) {
+            $name = data_get($toolCall, 'function.name');
+
+            // Ollama sends each call whole, so a named call is always a new one. Its function.index
+            // can't tell calls apart: some versions up to 0.20.5 number every call 0
+            $index = $name ? count($toolCalls) : (data_get($toolCall, 'function.index') ?? array_key_last($toolCalls) ?? 0);
+
+            if ($name) {
                 $toolCalls[$index]['name'] = $name;
                 $toolCalls[$index]['arguments'] = '';
                 $toolCalls[$index]['id'] = data_get($toolCall, 'id');
