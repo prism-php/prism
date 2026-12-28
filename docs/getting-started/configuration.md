@@ -32,7 +32,7 @@ Prism includes a global request timeout that applies to all provider HTTP reques
 'request_timeout' => env('PRISM_REQUEST_TIMEOUT', 30),
 ```
 
-This timeout applies to both the connection and the overall request duration. If you're working with providers that need more time for complex operations, increase this value accordingly.
+This timeout applies to both the connection and the overall request duration. If you're working with providers that need more time for complex operations, increase this value accordingly. For streamed responses, it limits how long Prism waits for the provider to start responding, not how long the stream can run.
 
 Request timeouts can also be set by using the `withClientOptions()` method.
 
