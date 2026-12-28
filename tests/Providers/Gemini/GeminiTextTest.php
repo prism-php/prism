@@ -504,12 +504,13 @@ describe('provider tools', function (): void {
             ->asText();
 
         expect($response->additionalContent)->toHaveKey('citations');
-        expect($response->additionalContent['citations'])->toHaveCount(6);
+        expect($response->additionalContent['citations'])->toHaveCount(9);
 
-        $concatenatedPartLength = collect($response->additionalContent['citations'])
-            ->sum(fn (MessagePartWithCitations $messagePart): int => strlen($messagePart->outputText));
+        $concatenatedParts = collect($response->additionalContent['citations'])
+            ->map(fn (MessagePartWithCitations $messagePart): string => $messagePart->outputText)
+            ->implode('');
 
-        expect(strlen($response->text))->toBe($concatenatedPartLength);
+        expect($concatenatedParts)->toBe($response->text);
 
         expect($response->additionalContent['citations'][1]->citations)->toHaveCount(1);
         expect($response->additionalContent['citations'][1]->citations[0])

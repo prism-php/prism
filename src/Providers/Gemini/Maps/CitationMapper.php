@@ -16,40 +16,67 @@ class CitationMapper
      * */
     public static function mapFromGemini(array $candidate): array
     {
-        $lastWrittenCharacter = -1;
         $messageParts = [];
 
-        $originalOutput = data_get($candidate, 'content.parts.0.text', '');
+        $answer = self::answerText($candidate);
+        $position = 0;
 
         $groundingSupports = data_get($candidate, 'groundingMetadata.groundingSupports', []);
 
         $groundingChunks = data_get($candidate, 'groundingMetadata.groundingChunks', []);
 
         foreach ($groundingSupports as $groundingSupport) {
+            // Offsets are in bytes, and endIndex is exclusive
             $startIndex = data_get($groundingSupport, 'segment.startIndex') ?? 0;
-            $endIndex = data_get($groundingSupport, 'segment.endIndex') ?? strlen((string) $originalOutput);
+            $endIndex = data_get($groundingSupport, 'segment.endIndex') ?? strlen($answer);
 
-            if ($startIndex - 1 > $lastWrittenCharacter) {
+            if ($startIndex > $position) {
                 $messageParts[] = new MessagePartWithCitations(
-                    outputText: substr((string) $originalOutput, $lastWrittenCharacter + 1, $startIndex - $lastWrittenCharacter - 1),
+                    outputText: substr($answer, $position, $startIndex - $position),
                     citations: [],
                 );
-
-                $lastWrittenCharacter = $startIndex - 1;
             }
 
             $messageParts[] = new MessagePartWithCitations(
-                outputText: substr((string) $originalOutput, $startIndex, $endIndex - $startIndex + 1),
+                outputText: substr($answer, $startIndex, $endIndex - $startIndex),
                 citations: self::mapGroundingChunkIndicesToCitations(
                     data_get($groundingSupport, 'groundingChunkIndices', []),
                     $groundingChunks
                 )
             );
 
-            $lastWrittenCharacter = $endIndex;
+            $position = max($position, $endIndex);
+        }
+
+        if ($messageParts !== [] && $position < strlen($answer)) {
+            $messageParts[] = new MessagePartWithCitations(
+                outputText: substr($answer, $position),
+                citations: [],
+            );
         }
 
         return $messageParts;
+    }
+
+    /**
+     * Segments point into the answer as one string: its text parts joined,
+     * without the thoughts. Gemini leaves out `partIndex`.
+     *
+     * @link https://github.com/googleapis/python-genai/issues/961
+     *
+     * @param  array<string,mixed>  $candidate
+     */
+    protected static function answerText(array $candidate): string
+    {
+        $text = '';
+
+        foreach (data_get($candidate, 'content.parts', []) as $part) {
+            if (! ($part['thought'] ?? false)) {
+                $text .= $part['text'] ?? '';
+            }
+        }
+
+        return $text;
     }
 
     /**
