@@ -703,6 +703,8 @@ $response = Prism::text()
     ->asText();
 ```
 
+With `strict` enabled, Prism sends the tool's `input_schema` with `additionalProperties: false`, which Anthropic requires on every object in a strict schema. Nested `ObjectSchema` parameters already send it unless you set `allowAdditionalProperties: true`.
+
 **Benefits of strict tool use:**
 - Functions receive correctly-typed arguments every time
 - No need to validate tool inputs

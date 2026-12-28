@@ -19,6 +19,7 @@ class ToolMap
     {
         return array_map(function (PrismTool $tool): array {
             $properties = $tool->parametersAsArray();
+            $strict = (bool) $tool->providerOptions('strict');
 
             return array_filter([
                 'name' => $tool->name(),
@@ -27,9 +28,11 @@ class ToolMap
                     'type' => 'object',
                     'properties' => $properties === [] ? new \stdClass : $properties,
                     'required' => $tool->requiredParameters(),
+                    // Strict mode requires additionalProperties: false on every object.
+                    ...$strict ? ['additionalProperties' => false] : [],
                 ],
                 'cache_control' => self::normalizeCacheControl($tool),
-                'strict' => (bool) $tool->providerOptions('strict'),
+                'strict' => $strict,
             ]);
         }, $tools);
     }
