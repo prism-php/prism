@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Providers\OpenAI;
 
+use Prism\Prism\Enums\Citations\CitationSourceType;
 use Prism\Prism\Providers\OpenAI\Maps\MessageMap;
+use Prism\Prism\ValueObjects\Citation;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
+use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -320,6 +323,57 @@ it('replays stored output items in order instead of the tool call projection', f
         $outputItems[2],
     ]);
 });
+
+it('maps the citations of an assistant message', function (): void {
+    $messageMap = new MessageMap(
+        messages: [new AssistantMessage('Read the report.', additionalContent: [
+            'citations' => [new MessagePartWithCitations('Read the report.', [
+                new Citation(CitationSourceType::Url, 'https://example.com/report', sourceTitle: 'Report', additionalContent: [
+                    'responseStartIndex' => 9,
+                    'responseEndIndex' => 15,
+                ]),
+            ])],
+        ])],
+        systemPrompts: []
+    );
+
+    expect($messageMap())->toBe([[
+        'role' => 'assistant',
+        'content' => [[
+            'type' => 'output_text',
+            'text' => 'Read the report.',
+            'annotations' => [[
+                'type' => 'url_citation',
+                'start_index' => 9,
+                'end_index' => 15,
+                'url' => 'https://example.com/report',
+                'title' => 'Report',
+            ]],
+        ]],
+    ]]);
+});
+
+it('sends the text without citations that OpenAI would refuse', function (mixed $part): void {
+    $messageMap = new MessageMap(
+        messages: [new AssistantMessage('Spain won Euro 2024.', additionalContent: ['citations' => [$part]])],
+        systemPrompts: []
+    );
+
+    expect($messageMap())->toBe([[
+        'role' => 'assistant',
+        'content' => [['type' => 'output_text', 'text' => 'Spain won Euro 2024.']],
+    ]]);
+})->with([
+    'web source of another provider' => fn (): MessagePartWithCitations => new MessagePartWithCitations(
+        outputText: 'Spain won Euro 2024.',
+        citations: [new Citation(CitationSourceType::Url, 'https://example.com/euro', sourceTitle: 'Euro 2024')],
+    ),
+    'message stored as JSON' => fn (): array => json_decode((string) json_encode(new MessagePartWithCitations(
+        outputText: 'Spain won Euro 2024.',
+        citations: [new Citation(CitationSourceType::Url, 'https://example.com/euro', additionalContent: ['responseStartIndex' => 0])],
+    )), true),
+    'list of URLs from Perplexity' => 'https://example.com/euro',
+]);
 
 it('maps tool result messages', function (): void {
     $messageMap = new MessageMap(

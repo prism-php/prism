@@ -617,6 +617,28 @@ describe('Anthropic citations mapping', function (): void {
         expect($mapped[0]['content'][0]['citations'][0])->toHaveKey('start_char_index', 10);
         expect($mapped[0]['content'][0]['citations'][0])->toHaveKey('end_char_index', 30);
     });
+
+    it('sends the text without citations that Anthropic would refuse', function (mixed $part): void {
+        expect(MessageMap::map([
+            new AssistantMessage(
+                content: 'Spain won Euro 2024. They beat England.',
+                additionalContent: ['citations' => [$part]],
+            ),
+        ]))->toBe([[
+            'role' => 'assistant',
+            'content' => [['type' => 'text', 'text' => 'Spain won Euro 2024. They beat England.']],
+        ]]);
+    })->with([
+        'web source of another provider' => fn (): MessagePartWithCitations => new MessagePartWithCitations(
+            outputText: 'Spain won Euro 2024.',
+            citations: [new Citation(CitationSourceType::Url, 'https://example.com/euro', sourceTitle: 'Euro 2024')],
+        ),
+        'message stored as JSON' => fn (): array => json_decode((string) json_encode(new MessagePartWithCitations(
+            outputText: 'Spain won Euro 2024.',
+            citations: [new Citation(CitationSourceType::Url, 'https://example.com/euro', additionalContent: ['encrypted_index' => 'abc'])],
+        )), true),
+        'list of URLs from Perplexity' => 'https://example.com/euro',
+    ]);
 });
 
 describe('Anthropic provider tool calls mapping', function (): void {

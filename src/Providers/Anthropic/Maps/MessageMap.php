@@ -178,8 +178,11 @@ class MessageMap
 
         $content = self::mapAssistantThinking($message);
 
-        if (isset($message->additionalContent['citations'])) {
-            foreach ($message->additionalContent['citations'] as $part) {
+        /** @var array<int, mixed> $citedParts */
+        $citedParts = $message->additionalContent['citations'] ?? [];
+
+        if ($citedParts !== [] && collect($citedParts)->every(CitationsMapper::isReplayable(...))) {
+            foreach ($citedParts as $part) {
                 $content[] = self::withoutEmptyValues([
                     ...CitationsMapper::mapToAnthropic($part),
                     'cache_control' => $cacheControl,

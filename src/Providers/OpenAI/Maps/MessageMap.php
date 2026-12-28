@@ -164,8 +164,10 @@ class MessageMap
                 ],
             ];
 
-            if (isset($message->additionalContent['citations'])) {
-                $mappedMessage['content'][0]['annotations'] = CitationsMapper::mapToOpenAI($message->additionalContent['citations'][0])['annotations'];
+            $citedPart = $message->additionalContent['citations'][0] ?? null;
+
+            if (CitationsMapper::isReplayable($citedPart)) {
+                $mappedMessage['content'][0]['annotations'] = CitationsMapper::mapToOpenAI($citedPart)['annotations'];
             }
 
             $this->mappedMessages[] = $mappedMessage;
