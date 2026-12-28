@@ -1156,8 +1156,10 @@ function g392pAnswersOfBoth(array $stored, array $steps): array
 
             $others = [...$others, ...array_slice(array_filter($later, fn (ToolResult $r): bool => $isOutput($r) && $r->toolCallResultId === $call->resultId && g392pNames($call, $r)), 0, 1)];
         }
-
-        if ($moved === [] || $others === []) {
+        if ($moved === []) {
+            continue;
+        }
+        if ($others === []) {
             continue;
         }
 
