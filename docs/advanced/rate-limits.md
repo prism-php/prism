@@ -20,7 +20,7 @@ Each `ProviderRateLimit` has four properties:
 - name - the name given to that rate limit by the provider - e.g. "input-tokens"
 - limit - the current limit set on your API key by the provider - e.g. for input-tokens, perhaps 80000
 - remaining - how many you have left - e.g. for input-tokens if you have used 30000 out of your 80000 limit - this will be 50000
-- resetsAt - a Carbon instance with the date and time at which remaining will reset to limit
+- resetsAt - a Carbon instance with the date and time at which remaining will reset to limit, or `null` if the provider doesn't say (Mistral doesn't)
 
 ## Handling a rate limit hit
 
