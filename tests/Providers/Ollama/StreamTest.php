@@ -181,6 +181,62 @@ it('runs every tool call of a streamed step, each sent in its own chunk', functi
     expect($toolMessages)->toHaveCount(2);
 });
 
+it('runs both tool calls when Ollama numbers each of them 0', function (bool $sharedChunk): void {
+    $call = fn (string $name, array $arguments): array => ['function' => ['index' => 0, 'name' => $name, 'arguments' => $arguments]];
+    $chunk = fn (array ...$toolCalls): string => json_encode([
+        'model' => 'qwen3:14b',
+        'message' => [
+            'role' => 'assistant',
+            'content' => '',
+            'tool_calls' => $toolCalls,
+        ],
+        'done' => false,
+    ])."\n";
+    $done = json_encode([
+        'model' => 'qwen3:14b',
+        'message' => ['role' => 'assistant', 'content' => ''],
+        'done_reason' => 'stop',
+        'done' => true,
+    ])."\n";
+
+    $weather = $call('weather', ['city' => 'Detroit']);
+    $search = $call('search', ['query' => 'tigers game time']);
+
+    Http::fakeSequence()
+        ->push(($sharedChunk ? $chunk($weather, $search) : $chunk($weather).$chunk($search)).$done)
+        ->push($done);
+
+    $events = iterator_to_array(Prism::text()
+        ->using('ollama', 'qwen3:14b')
+        ->withTools([
+            Tool::as('weather')
+                ->for('useful when you need to search for current weather conditions')
+                ->withStringParameter('city', 'The city that you want the weather for')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+            Tool::as('search')
+                ->for('useful for searching current events or data')
+                ->withStringParameter('query', 'The detailed search query')
+                ->using(fn (string $query): string => "Results for {$query}"),
+        ])
+        ->withMaxSteps(2)
+        ->withPrompt('What time is the tigers game and what is the weather?')
+        ->asStream(), false);
+
+    $results = collect($events)
+        ->whereInstanceOf(ToolResultEvent::class)
+        ->map(fn (ToolResultEvent $event): array => [$event->toolResult->toolName, $event->toolResult->result])
+        ->values()
+        ->all();
+
+    expect($results)->toBe([
+        ['weather', 'Sunny in Detroit'],
+        ['search', 'Results for tigers game time'],
+    ]);
+})->with([
+    'a chunk for each call' => [false],
+    'both calls in one chunk' => [true],
+]);
+
 it('throws a PrismRateLimitedException with a 429 response code', function (): void {
     Http::fake([
         '*' => Http::response(

@@ -331,9 +331,9 @@ class Stream
         foreach (data_get($data, 'message.tool_calls', []) as $toolCall) {
             $name = data_get($toolCall, 'function.name');
 
-            // Ollama streams each call in its own chunk, at position 0, and numbers it with
-            // function.index, which it leaves out for the first call of a turn
-            $index = data_get($toolCall, 'function.index') ?? ($name ? count($toolCalls) : array_key_last($toolCalls) ?? 0);
+            // Ollama sends each call whole, so a named call is always a new one. Its function.index
+            // can't tell calls apart: some versions up to 0.20.5 number every call 0
+            $index = $name ? count($toolCalls) : (data_get($toolCall, 'function.index') ?? array_key_last($toolCalls) ?? 0);
 
             if ($name) {
                 $toolCalls[$index]['name'] = $name;
