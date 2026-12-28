@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Tools;
 
+use Illuminate\Container\Container;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -43,15 +44,29 @@ class LaravelMcpTool extends Tool
 
         $request = new Request($args);
 
+        $container = Container::getInstance();
+        $hadParentRequest = $container->bound('mcp.request');
+        $parentRequest = $hadParentRequest ? $container->make('mcp.request') : null;
+
+        // Laravel MCP fills the Request subclasses it resolves from this binding
+        $container->instance('mcp.request', $request);
+
         try {
+            // Called through the container like Laravel MCP does, so handle() can type-hint other dependencies
             /**
              * @var Response|ResponseFactory|\Generator<Response> $response
              *
-             * @phpstan-ignore method.notFound
+             * @phpstan-ignore argument.type
              */
-            $response = $this->tool->handle($request);
+            $response = Container::getInstance()->call([$this->tool, 'handle'], [Request::class => $request]);
         } catch (ValidationException $validationException) {
             $response = Response::error(ValidationMessages::from($validationException));
+        } finally {
+            if ($hadParentRequest) {
+                $container->instance('mcp.request', $parentRequest);
+            } else {
+                $container->forgetInstance('mcp.request');
+            }
         }
 
         if ($response instanceof ResponseFactory) {

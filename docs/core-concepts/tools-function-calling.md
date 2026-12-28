@@ -389,6 +389,8 @@ $tool = Tool::make(CurrentWeatherTool::class);
 
 Tools that define a [`shouldRegister`](https://laravel.com/docs/13.x/mcp#conditional-tool-registration) method are honored: when it returns `false`, the tool is excluded by `withTools()` and is never sent to the provider.
 
+Prism calls `handle()` through the container, so it can type-hint any other dependencies it needs. Type the request parameter as `Laravel\Mcp\Request` or a subclass of it: that's how the container knows where to pass the tool's arguments.
+
 ## Tool Choice Options
 
 You can control how the AI uses tools with the `withToolChoice` method:
