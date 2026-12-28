@@ -50,10 +50,7 @@ class Text
 
         $isToolCall = $this->hasToolCalls($data);
 
-        $finishReason = FinishReasonMap::map(
-            data_get($data, 'candidates.0.finishReason'),
-            $isToolCall
-        );
+        $finishReason = FinishReasonMap::fromResponse($data, $isToolCall);
 
         return match ($finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),

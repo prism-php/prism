@@ -8,6 +8,20 @@ use Prism\Prism\Enums\FinishReason;
 
 class FinishReasonMap
 {
+    /**
+     * A blocked prompt gets no candidates, only the reason in `promptFeedback`.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function fromResponse(array $data, bool $toolCall = false): FinishReason
+    {
+        if (data_get($data, 'promptFeedback.blockReason') !== null) {
+            return FinishReason::ContentFilter;
+        }
+
+        return self::map(data_get($data, 'candidates.0.finishReason'), $toolCall);
+    }
+
     public static function map(?string $reason, bool $toolCall = false): FinishReason
     {
         return match ($reason) {

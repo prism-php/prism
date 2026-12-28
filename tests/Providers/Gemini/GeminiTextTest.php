@@ -865,3 +865,21 @@ it('reports a CONTINUATION finish as Length so truncation is visible', function 
 
     expect($response->finishReason)->toBe(FinishReason::Length);
 });
+
+it('reports a blocked prompt as ContentFilter', function (): void {
+    Http::fake([
+        '*' => Http::response([
+            'promptFeedback' => ['blockReason' => 'PROHIBITED_CONTENT'],
+            'usageMetadata' => ['promptTokenCount' => 7, 'totalTokenCount' => 7],
+            'modelVersion' => 'gemini-2.5-flash',
+        ]),
+    ])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::Gemini, 'gemini-2.5-flash')
+        ->withPrompt('A prompt Gemini blocks')
+        ->asText();
+
+    expect($response->finishReason)->toBe(FinishReason::ContentFilter);
+    expect($response->text)->toBe('');
+});
