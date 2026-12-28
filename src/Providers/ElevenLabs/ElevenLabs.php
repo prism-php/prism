@@ -72,7 +72,7 @@ class ElevenLabs extends Provider
 
         if ($status === 429) {
             $retryAfter = $response->header('Retry-After') ? (int) $response->header('Retry-After') : null;
-            throw PrismRateLimitedException::make([], $retryAfter);
+            throw PrismRateLimitedException::make([], $retryAfter, $e);
         }
 
         throw PrismException::providerResponseError(

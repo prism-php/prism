@@ -106,6 +106,7 @@ class MyCustomProvider extends Provider
                 retryAfter: $e->response->header('retry-after') === ''
                     ? null
                     : (int) $e->response->header('retry-after'),
+                previous: $e,
             ),
             default => parent::handleRequestException($model, $e),
         };
