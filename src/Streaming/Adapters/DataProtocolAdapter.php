@@ -79,6 +79,8 @@ class DataProtocolAdapter
                     flush();
                 }
             } catch (Throwable $e) {
+                report($e);
+
                 $errorEvent = new ErrorEvent(
                     id: EventID::generate(),
                     timestamp: time(),
@@ -93,7 +95,7 @@ class DataProtocolAdapter
                 );
 
                 $collectedEvents->push($errorEvent);
-                $this->outputError($e->getMessage());
+                $this->outputError('An error occurred while generating the response.');
             }
 
             echo "data: [DONE]\n\n";
