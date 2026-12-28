@@ -9,6 +9,7 @@
         "curl_version",
         "GuzzleHttp\\Client",
         "GuzzleHttp\\Cookie\\CookieJar",
+        "GuzzleHttp\\Exception\\GuzzleException",
         "GuzzleHttp\\Handler\\CurlHandler"
     ]
 }
