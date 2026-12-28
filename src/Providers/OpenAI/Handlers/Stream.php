@@ -351,14 +351,9 @@ class Stream
      */
     protected function stepAdditionalContent(): array
     {
-        $citations = $this->state->citations();
-
         return [
             ...OutputItems::replayContent($this->state->outputItems(), $this->state->finishReason() ?? FinishReason::Stop),
-            ...Arr::whereNotNull([
-                'refusal' => $this->state->refusal(),
-                'citations' => $citations === [] ? null : $citations,
-            ]),
+            ...Arr::whereNotNull(['refusal' => $this->state->refusal()]),
         ];
     }
 

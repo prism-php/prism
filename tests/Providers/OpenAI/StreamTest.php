@@ -875,7 +875,10 @@ it('emits each streamed citation once and retains the cited text blocks', functi
     $end = $stream->whereInstanceOf(StreamEndEvent::class)->sole();
     expect($end->finishReason)->toBe(FinishReason::Stop);
     expect(array_column($end->citations, 'outputText'))->toBe([$webPart['text'], $filePart['text'], $followUpPart['text']]);
-    expect($stream->whereInstanceOf(StepFinishEvent::class)->sole()->additionalContent['citations'])->toBe($end->citations);
+
+    // Apps store this as JSON to continue the conversation, so it has to survive the round trip
+    $replayContent = $stream->whereInstanceOf(StepFinishEvent::class)->sole()->additionalContent;
+    expect(json_decode(json_encode($replayContent, JSON_THROW_ON_ERROR), true))->toBe($replayContent);
 })->with(['part and item events' => [true], 'terminal snapshot' => [false]]);
 
 it('ends with a step finish and Stop when the stream closes before a terminal event', function (): void {
