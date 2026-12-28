@@ -36,6 +36,8 @@ use Prism\Prism\ValueObjects\ToolResult;
  *   reasons of the denials, or that it has more than one question;
  * - a call whose approval a reply already followed is not run, and gets the
  *   answer that it may have run;
+ * - a yes and then a no to the one question of a call: the no counts, and the
+ *   call gets the answer that it may have run, with the reason of the no;
  * - a denial stored after the newest step for the same call of an earlier step
  *   stops the call too. It is passed over only where that earlier question was
  *   answered after its own step and before the newest one and a result that
@@ -1272,17 +1274,21 @@ function g392pPredict(array $messages): array
             }
 
             $response = null;
+            $isNoAfterYes = false;
 
+            // The first answer counts, but a no after a yes counts before it.
             foreach ($step['responses'] as $candidate) {
-                if ($request !== null && $candidate->approvalId === $request->approvalId) {
+                if ($request !== null && $candidate->approvalId === $request->approvalId && ($response === null || ($response->approved && ! $candidate->approved))) {
+                    $isNoAfterYes = $response !== null;
                     $response = $candidate;
-
-                    break;
                 }
             }
 
             if (! $response instanceof ToolApprovalResponse) {
                 $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $stopped ?? G392P_NO_DECISION);
+            } elseif ($isNoAfterYes) {
+                $reason = in_array($stopped, [null, G392P_MORE_QUESTIONS, G392P_NAMES_NO_CALL], true) ? (string) $response->reason : $stopped;
+                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $reason === '' ? G392P_NO_RESULT : G392P_NO_RESULT.'. '.$reason);
             } elseif (! $response->approved) {
                 $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $stopped === null ? $response->reason ?? G392P_DENIED : (in_array($stopped, [G392P_MORE_QUESTIONS, G392P_NAMES_NO_CALL], true) ? G392P_DENIED : $stopped));
             } elseif ($repliedTo) {
@@ -1718,7 +1724,9 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
 
 /**
  * What a streaming caller stores: each event's result put in the segment of
- * the step the model gave it to, then the answer.
+ * the step the model gave it to, then the answer. Calls of two steps can be the
+ * same in id, tool, arguments and text: then each step gets the result that has
+ * the second id of its own call.
  *
  * @param  list<mixed>  $history
  * @param  list<ToolResultEvent>  $events
@@ -1746,8 +1754,13 @@ function g392pKeepStream(array $history, array $events, array $added): array
     foreach (array_reverse(array_keys($stepAt)) as $k) {
         $results = [];
 
+        $secondIds = array_map(fn (ToolCall $call): ?string => $call->resultId, $history[$stepAt[$k]]->toolCalls);
+
         foreach ($added[$k] ?? [] as $key) {
-            $results[] = array_shift($byKey[$key]);
+            $own = array_filter($byKey[$key] ?? [], fn (ToolResult $result): bool => in_array($result->toolCallResultId, $secondIds, true));
+            $at = array_key_first($own) ?? array_key_first($byKey[$key] ?? []);
+            $results[] = $byKey[$key][$at] ?? null;
+            unset($byKey[$key][$at]);
         }
 
         $results = array_values(array_filter($results));
