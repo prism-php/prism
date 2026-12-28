@@ -415,7 +415,7 @@ try {
 }
 ```
 
-`asDataStreamResponse()` already catches these for you and sends the client an error before it closes the stream.
+`asDataStreamResponse()` already catches these for you. The client gets a general error message before the stream closes, and the original exception goes to your application's exception handler. Your [stream callback](#streaming-response-callbacks) still gets an `ErrorEvent` with the full message.
 
 ## Handling Artifact Events
 
