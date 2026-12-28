@@ -106,9 +106,10 @@ jobs:
         with:
           php-version: ${{ env.phpv }}
           coverage: none
-          # The last version that runs on PHP 8.2. Without a version each run
+          # Runs on PHP 8.2. 4.18.0 needs a library that Composer refuses because of
+          # a security advisory. Without a version each run
           # takes whatever is newest that day.
-          tools: composer-require-checker:4.18.0
+          tools: composer-require-checker:4.17.0
 
       - name: Install composer dependencies
         uses: ramsey/composer-install@a8d0d959dab41457692a5e2041bd9b757a119e3f # 3.2.1
