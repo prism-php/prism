@@ -9,6 +9,22 @@
 ]
 ```
 
+## Text-to-Speech
+
+Pass an ElevenLabs text-to-speech model to `using()` and a voice ID to `withVoice()`:
+
+```php
+use Prism\Prism\Facades\Prism;
+
+$response = Prism::audio()
+    ->using('elevenlabs', 'eleven_multilingual_v2')
+    ->withInput('Hello, this is a test of text-to-speech functionality.')
+    ->withVoice('onwK4e9ZLuTAKqWW03F9')
+    ->asAudio();
+
+file_put_contents('output.mp3', base64_decode($response->audio->base64));
+```
+
 ## Speech-to-Text
 
 ElevenLabs provides speech-to-text through their Scribe model with support for diarization and audio event tagging.
@@ -65,7 +81,3 @@ $response = Prism::audio()
     ])
     ->asText();
 ```
-
-## Limitations
-
-- Text-to-speech is not yet implemented

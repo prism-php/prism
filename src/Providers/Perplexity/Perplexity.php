@@ -4,7 +4,9 @@ namespace Prism\Prism\Providers\Perplexity;
 
 use Generator;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Prism\Prism\Concerns\InitializesClient;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Perplexity\Handlers\Stream;
 use Prism\Prism\Providers\Perplexity\Handlers\Structured;
 use Prism\Prism\Providers\Perplexity\Handlers\Text;
@@ -52,6 +54,28 @@ class Perplexity extends Provider
         $handler = new Stream($this->client($request->clientOptions(), $request->clientRetry()));
 
         return $handler->handle($request);
+    }
+
+    #[\Override]
+    public function handleRequestException(string $model, RequestException $e): never
+    {
+        match ($e->response->getStatusCode()) {
+            413, 429, 529 => parent::handleRequestException($model, $e),
+            default => $this->handleResponseErrors($e),
+        };
+    }
+
+    protected function handleResponseErrors(RequestException $e): never
+    {
+        $data = $e->response->json() ?? [];
+
+        throw PrismException::providerRequestErrorWithDetails(
+            provider: 'Perplexity',
+            statusCode: $e->response->getStatusCode(),
+            errorType: data_get($data, 'error.type'),
+            errorMessage: data_get($data, 'error.message'),
+            previous: $e
+        );
     }
 
     /**

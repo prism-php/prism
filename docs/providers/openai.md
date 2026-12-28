@@ -24,6 +24,8 @@ Tool::as('search') // [!code focus]
     ]); // [!code focus]
 ```
 
+With `strict` enabled, Prism sends the tool's parameters with `additionalProperties: false`, which OpenAI requires on every object in a strict schema. Nested `ObjectSchema` parameters already send it unless you set `allowAdditionalProperties: true`.
+
 ### Strict Structured Output Schemas
 
 ```php
@@ -432,6 +434,19 @@ Prism::text()
 
 - **container**: Configure the execution environment
   - `type`: Set to `'auto'` for automatic environment selection
+
+#### Generated files
+
+When the answer links to a file the code interpreter wrote, the link comes back as a citation. Its `containerId` and `fileId` are what you need to download the file from OpenAI's API:
+
+```php
+foreach ($response->additionalContent['citations'] ?? [] as $part) {
+    foreach ($part->citations as $citation) {
+        $containerId = $citation->additionalContent['containerId'] ?? null;
+        $fileId = $citation->additionalContent['fileId'] ?? null;
+    }
+}
+```
 
 ## Additional Message Attributes
 

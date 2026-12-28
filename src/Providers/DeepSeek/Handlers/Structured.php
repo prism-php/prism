@@ -57,9 +57,9 @@ class Structured
                 [
                     'model' => $request->model(),
                     'messages' => (new MessageMap($request->messages(), $request->systemPrompts()))(),
-                    'max_completion_tokens' => $request->maxTokens(),
                 ],
                 Arr::whereNotNull([
+                    'max_tokens' => $request->maxTokens(),
                     'temperature' => $request->temperature(),
                     'top_p' => $request->topP(),
                     'response_format' => ['type' => 'json_object'],

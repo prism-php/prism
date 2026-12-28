@@ -10,7 +10,7 @@ In this guide we will look at handling:
 
 Prism throws a `PrismRateLimitedException` for all providers other than DeepSeek (which does not have rate limits).
 
-Prism provides an array of `ProviderRateLimit` value objects on the exception and on meta for all providers other than OpenAI, Gemini, xAI and VoyageAI - as they do not provide the necessary headers to do so.
+For Anthropic, Groq, Mistral and OpenAI, Prism provides an array of `ProviderRateLimit` value objects on the exception and on meta. For Gemini, it's only on the exception. Other providers don't send the necessary information, so the array is empty.
 
 ## The ProviderRateLimit value object
 
@@ -20,7 +20,7 @@ Each `ProviderRateLimit` has four properties:
 - name - the name given to that rate limit by the provider - e.g. "input-tokens"
 - limit - the current limit set on your API key by the provider - e.g. for input-tokens, perhaps 80000
 - remaining - how many you have left - e.g. for input-tokens if you have used 30000 out of your 80000 limit - this will be 50000
-- resetsAt - a Carbon instance with the date and time at which remaining will reset to limit
+- resetsAt - a Carbon instance with the date and time at which remaining will reset to limit, or `null` if the provider doesn't say (Mistral doesn't)
 
 ## Handling a rate limit hit
 

@@ -50,6 +50,7 @@ Currently, Prism supports audio processing through:
 
 - **OpenAI**: TTS-1, TTS-1-HD (text-to-speech) and Whisper-1 (speech-to-text)
 - **Groq**: PlayAI TTS models (text-to-speech) and Whisper Large V3 models (speech-to-text)
+- **ElevenLabs**: Eleven models (text-to-speech) and Scribe (speech-to-text)
 
 Additional providers will be added in future releases as the ecosystem evolves.
 
