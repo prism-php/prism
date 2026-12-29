@@ -302,7 +302,7 @@ describe('the stored form', function (): void {
             $stored = $media->toArray();
             $json = json_encode($stored, JSON_UNESCAPED_SLASHES);
 
-            expect($stored)->not->toHaveKeys(['local_path', 'storage_path'])
+            expect($stored)->not->toHaveKey('local_path')->not->toHaveKey('storage_path')
                 ->and($stored['base64'])->toBe(base64_encode(file_get_contents('tests/Fixtures/diamond.png')))
                 // Measured on the output, not the keys: a path under another
                 // name would still be a path.

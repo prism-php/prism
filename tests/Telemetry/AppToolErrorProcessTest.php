@@ -37,7 +37,7 @@ it('applies application boot error policy in actual process children and exposes
         }
         expect($report['stream'][0]['result'])->toBe($result)->and($report['stream'][0]['error'])->toBe($result);
         if ($policy !== 'runtime-only') {
-            expect($process->getOutput())->not->toContain('synthetic-provider-billing-secret', 'synthetic-callback-secret');
+            expect($process->getOutput())->not->toContain('synthetic-provider-billing-secret')->not->toContain('synthetic-callback-secret');
         }
     } finally {
         $target = str_replace('\\', '/', realpath($directory));

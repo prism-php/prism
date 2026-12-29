@@ -158,7 +158,7 @@ separate Perplexity satellite; this change keeps the core API synchronous.
 and explicit Anthropic models require an output-token bound. The current schema
 does not accept `metadata`; Prism refuses it and asks you to keep it locally.
 
-Passing custom tools with `withTools()` raises `PrismException`. Perplexity executes its own server tools; request those through the `tools` provider option:
+Passing custom tools with `withTools()` raises `PrismException`. A conversation that holds tool calls or tool results is refused before anything is sent, with a `PrismUnknownMessageType` whose `code()` is `unknown_message_type`: Perplexity has no field for them. Perplexity executes its own server tools; request those through the `tools` provider option:
 
 ```php
 use Prism\Prism\Facades\Prism;

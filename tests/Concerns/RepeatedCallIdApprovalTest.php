@@ -6,6 +6,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismDuplicateToolCallId;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
@@ -846,13 +847,13 @@ function g392ResultsBySegment(array $messages): array
     return $out;
 }
 
-it('keeps a result recorded without arguments with the step it follows', function (string $path): void {
+it('keeps a result recorded without arguments with the step it follows', function (string $path, string $argument): void {
     Http::fakeSequence()->whenEmpty(Http::response(g392GeminiText('{"answer":"done"}')));
     $ran = [];
     $history = [
         new UserMessage('Do the things'),
         new AssistantMessage('', [new ToolCall('a', 'gate_x', [])]),
-        new AssistantMessage('', [new ToolCall('a', 'gate_x', ['raw' => 'r'])], [], [new ToolApprovalRequest('apr_r', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new AssistantMessage('', [new ToolCall('a', 'gate_x', [$argument => 'r'])], [], [new ToolApprovalRequest('apr_r', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
         new ToolResultMessage([new ToolResult('a', 'gate_x', [], 'refused:r')], [new ToolApprovalResponse('apr_r', true)]),
     ];
 
@@ -865,7 +866,7 @@ it('keeps a result recorded without arguments with the step it follows', functio
             1 => ['a|gate_x|[]|'.G392_NO_RESULT_REASON],
             3 => ['a|gate_x|[]|refused:r'],
         ]);
-})->with(['text', 'structured']);
+})->with(['text', 'structured'])->with(['raw', 'token']);
 
 /** What the model reads as results in one of the requests. @return list<string> */
 function g392WireResults(int $at): array
@@ -892,13 +893,13 @@ it('keeps a result with the step it is recorded after, in two structured request
     Http::assertSentCount(2);
 })->with('g392 later step ids');
 
-it('keeps a result recorded without arguments with the step it follows, in two streams', function (): void {
+it('keeps a result recorded without arguments with the step it follows, in two streams', function (string $argument): void {
     Http::fake(['*' => Http::response("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Done.\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2},\"modelVersion\":\"test-model\"}\n\n", 200, ['Content-Type' => 'text/event-stream'])]);
     $ran = [];
     $history = [
         new UserMessage('Do the things'),
         new AssistantMessage('', [new ToolCall('a', 'gate_x', [])]),
-        new AssistantMessage('', [new ToolCall('a', 'gate_x', ['raw' => 'r'])], [], [new ToolApprovalRequest('apr_r', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new AssistantMessage('', [new ToolCall('a', 'gate_x', [$argument => 'r'])], [], [new ToolApprovalRequest('apr_r', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
         new ToolResultMessage([new ToolResult('a', 'gate_x', [], 'refused:r')], [new ToolApprovalResponse('apr_r', true)]),
     ];
     $results = [];
@@ -917,7 +918,7 @@ it('keeps a result recorded without arguments with the step it follows, in two s
 
     expect([count($results[0]), count($results[1])])->toBe([1, 0]);
     Http::assertSentCount(2);
-});
+})->with(['raw', 'token']);
 
 it('reads every result row of a step together: a later same-id result does not displace another call\'s', function (string $path): void {
     Http::fakeSequence()->whenEmpty(Http::response(g392GeminiText('{"answer":"done"}')));
@@ -1092,3 +1093,58 @@ it('runs no call of a copy recorded before the decision that reuses its approval
     expect($ran)->toBe([])
         ->and($results)->toBe($expected);
 })->with(['text', 'structured', 'stream'])->with('g392 copy recorded before the decision');
+
+it('runs no gated call of an OpenAI Responses step whose two calls share one id and call_id, and sends nothing more', function (array $decisions): void {
+    Http::fakeSequence()->push(g392ResponsesTwoCalls('call_same', 'call_same'))->whenEmpty(Http::response(g392ResponsesText('Done.')));
+    $ran = [];
+    $code = null;
+
+    try {
+        $response = Prism::text()->using('openai', 'test-model')->withTools([g392Tool($ran)])->withMaxSteps(3)
+            ->withPrompt('Weather in Paris and Rome')->asText();
+
+        $step = $response->steps->last();
+
+        Prism::text()->using('openai', 'test-model')->withTools([g392Tool($ran)])->withMaxSteps(3)
+            ->withMessages([...$response->messages, g392Decisions($step->toolApprovalRequests, $decisions)])
+            ->asText();
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
+
+    expect($ran)->toBe([])
+        ->and($code)->toBe('duplicate_tool_call_id')
+        ->and(Http::recorded())->toHaveCount(1);
+})->with('g392 mixed decisions');
+
+/*
+ * A step whose calls cannot be told apart is refused before any of its tools
+ * runs, gated or not: the next request would refuse it, and a tool that ran
+ * would leave a result nothing could send.
+ */
+it('runs no tool of a provider step whose calls share an id, gated or not', function (bool $gated): void {
+    Http::fakeSequence()->push(g392ResponsesTwoCalls('call_same', 'call_same'))->whenEmpty(Http::response(g392ResponsesText('Done.')));
+    $ran = [];
+    $tool = Tool::as('weather')->for('Weather for a city')->withStringParameter('city', 'City')
+        ->using(function (string $city) use (&$ran): string {
+            $ran[] = $city;
+
+            return "Sunny in {$city}";
+        });
+
+    if ($gated) {
+        $tool->requiresApproval();
+    }
+
+    $code = null;
+
+    try {
+        Prism::text()->using('openai', 'test-model')->withTools([$tool])->withMaxSteps(3)->withPrompt('Weather in Paris and Rome')->asText();
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
+
+    expect($code)->toBe('duplicate_tool_call_id')
+        ->and($ran)->toBe([])
+        ->and(Http::recorded())->toHaveCount(1);
+})->with(['ungated' => false, 'gated' => true]);

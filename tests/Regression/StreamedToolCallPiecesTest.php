@@ -66,7 +66,7 @@ function streamedPiecesRun(string $provider, array $chunks): array
     $ran = [];
     $tool = function (string $name) use (&$ran) {
         $tool = Tool::as($name)->for('t')->withStringParameter('to', 't')
-            ->using(function (string $to) use (&$ran, $name): string {
+            ->using(function (string $to = '') use (&$ran, $name): string {
                 $ran[] = "{$name}({$to})";
 
                 return 'ok';

@@ -190,7 +190,7 @@ describe('terminal turns with tool use', function (): void {
 
         expect($calls)->toBe(0);
         expect(array_column($replayed[1]['content'], 'type'))->toBe(['text', 'server_tool_use', 'web_search_tool_result']);
-        expect(array_column($replayed[1]['content'], 'id'))->not->toContain('toolu_01SyncRefusalTool00001', 'srvtoolu_01SyncRefusalSearch02');
+        expect(array_column($replayed[1]['content'], 'id'))->not->toContain('toolu_01SyncRefusalTool00001')->not->toContain('srvtoolu_01SyncRefusalSearch02');
         expect($replayed[2]['role'])->toBe('user');
     });
 

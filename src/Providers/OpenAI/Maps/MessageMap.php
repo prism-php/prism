@@ -8,6 +8,7 @@ use Exception;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismDuplicateToolCallId;
 use Prism\Prism\Exceptions\PrismInvalidToolCallId;
+use Prism\Prism\Exceptions\PrismReservedMessageAttribute;
 use Prism\Prism\Exceptions\PrismStoredContentRefused;
 use Prism\Prism\Exceptions\PrismUnresolvedToolResult;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
@@ -230,8 +231,13 @@ class MessageMap
         ];
 
         // The message's own attributes go with it, but never as a field the
-        // mapping writes or one that says what the item is, in any spelling.
-        $this->mappedMessages[] = [...$mapped, ...MessageFields::without($message->additionalAttributes, array_keys($mapped))];
+        // mapping writes, one that says what the item is or one of a call, in
+        // any casing. A key that hides one of these is refused.
+        if (MessageFields::disguises($message->additionalAttributes, [...MessageFields::RESERVED, ...MessageFields::OF_A_CALL])) {
+            throw new PrismReservedMessageAttribute;
+        }
+
+        $this->mappedMessages[] = [...$mapped, ...MessageFields::without($message->additionalAttributes, [...array_keys($mapped), ...MessageFields::OF_A_CALL])];
     }
 
     /**

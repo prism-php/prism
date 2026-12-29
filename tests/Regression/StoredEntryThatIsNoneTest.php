@@ -217,8 +217,7 @@ $formats = ['anthropic', 'responses', 'chat', 'gemini', 'xai'];
 it('sends a conversation in which a stored decision or question is none', function (string $format, string $place, string $kind): void {
     $calls = in_array($place, ['a decision in an earlier step', 'a question in an earlier step', 'a question beside a result of two calls'], true) ? 2 : 1;
 
-    // Perplexity runs its own tools and is sent no result of ours.
-    entryExpectSameRequest(entryPlay($format, 'text', $place, $kind), 0, array_fill(0, $calls, $format === 'perplexity' ? 0 : 1), true, true);
+    entryExpectSameRequest(entryPlay($format, 'text', $place, $kind), 0, array_fill(0, $calls, 1), true, true);
 })->with(function () use ($kinds, $formats): iterable {
     foreach ($kinds as $kind) {
         foreach ($formats as $format) {
@@ -227,13 +226,17 @@ it('sends a conversation in which a stored decision or question is none', functi
             }
         }
 
-        foreach (['a decision beside a result', 'a question of a call with a late result', 'a question beside a result of two calls'] as $place) {
-            yield "perplexity, {$place}, {$kind}" => ['perplexity', $place, $kind];
-        }
-
         yield "replicate, a decision beside a result, {$kind}" => ['replicate', 'a decision beside a result', $kind];
     }
 });
+
+// Perplexity runs its own tools and has no field for a call or a result of
+// ours. Such a conversation is refused, with the entry and without it.
+it('sends perplexity no conversation with tool calls or results, whatever else it holds', function (string $way, string $place, string $kind): void {
+    foreach (entryPlay('perplexity', $way, $place, $kind) as $seen) {
+        expect([$seen['ran'], $seen['sent'], $seen['thrown']])->toBe([0, 0, 'PrismUnknownMessageType'], (string) json_encode($seen));
+    }
+})->with(['text', 'structured', 'stream'])->with(['a decision beside a result', 'a question of a call with a late result', 'a question beside a result of two calls'])->with($kinds);
 
 // These two providers send no tool calls, and Perplexity passes over what is
 // no message.

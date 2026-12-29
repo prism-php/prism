@@ -104,6 +104,6 @@ it('keeps thrown details out of the next provider request', function (bool $brok
     $request = Http::recorded()->last()[0];
     $outputs = array_values(array_filter($request->data()['input'], fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output'));
     expect($outputs)->toHaveCount(2)->and(array_column($outputs, 'output'))->toBe([$expected, $expected])
-        ->and($request->body())->not->toContain('synthetic-billing-secret', 'synthetic-sql-host-secret', 'synthetic-callback-secret');
+        ->and($request->body())->not->toContain('synthetic-billing-secret')->not->toContain('synthetic-sql-host-secret')->not->toContain('synthetic-callback-secret');
     Event::assertDispatchedTimes(ToolInvoked::class, 2);
 })->with([false, true]);

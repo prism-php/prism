@@ -217,6 +217,11 @@ class MessageMap
             return new \stdClass;
         }
 
+        // Input stored decoded: an object stays one; anything else is not.
+        if (is_array($input)) {
+            return $input === [] || ! array_is_list($input) ? (object) $input : new \stdClass;
+        }
+
         $call = new ToolCall('', '', (string) $input);
 
         if ($call->hasMalformedArguments()) {

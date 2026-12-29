@@ -27,7 +27,7 @@ it('can generate text with a prompt', function (): void {
         ->generate();
 
     Http::assertSent(function (Request $request): true {
-        expect($request->data())->not->toHaveKeys(['tools']);
+        expect($request->data())->not->toHaveKey('tools');
 
         return true;
     });
@@ -203,7 +203,7 @@ it('omits deepseek provider options that were not set', function (): void {
         ->asText();
 
     Http::assertSent(function (Request $request): true {
-        expect($request->data())->not->toHaveKeys(['thinking', 'reasoning_effort', 'stop']);
+        expect($request->data())->not->toHaveKey('thinking')->not->toHaveKey('reasoning_effort')->not->toHaveKey('stop');
 
         return true;
     });

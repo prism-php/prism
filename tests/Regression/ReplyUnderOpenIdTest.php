@@ -39,7 +39,7 @@ function openIdSend(string $format, bool $stream, array $messages, ?string $call
         return Http::response($body !== null && count($bodies) === 1 ? $body : openIdReply($format, $stream, count($bodies) === 1 ? $calls : null), 200, ['Content-Type' => $stream ? 'text/event-stream' : 'application/json']);
     });
     $tool = function (string $name) use (&$ran): \Prism\Prism\Tool {
-        return Tool::as($name)->for('t')->withStringParameter('to', 't')->using(function (string $to) use (&$ran, $name): string {
+        return Tool::as($name)->for('t')->withStringParameter('to', 't')->using(function (string $to = '') use (&$ran, $name): string {
             $ran[] = "{$name}:{$to}";
 
             return "{$name} did {$to}";

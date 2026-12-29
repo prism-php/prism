@@ -21,6 +21,8 @@ The following classes live under `Prism\Prism\Exceptions`. All extend `PrismExce
 | `PrismStoredContentRefused` | An assistant message's stored provider content does not belong to it (see [diagnostics and codes](#diagnostics-and-codes)); thrown before the request carrying it is sent |
 | `PrismUnresolvedToolResult` | A tool result answers no tool call made before it in the request (see [diagnostics and codes](#diagnostics-and-codes)); thrown before the request is sent |
 | `PrismDuplicateToolCallId` | Two tool results would be sent under one `call_id` on OpenAI Responses, or under one tool name where the format pairs by name (see [diagnostics and codes](#diagnostics-and-codes)); thrown before the request is sent |
+| `PrismUnknownMessageType` | A conversation with tool calls or tool results is sent to Perplexity, which has no field for them; its `code()` is `unknown_message_type`; thrown before the request is sent |
+| `PrismReservedMessageAttribute` | A key among a user message's additional attributes reads like a field Prism writes, or holds a control character (see [OpenAI](/providers/openai#additional-message-attributes)); its `code()` is `reserved_message_attribute`; thrown before the request is sent |
 | `PrismRateLimitedException` | A provider maps rate/quota exhaustion; exposes `rateLimits` and optional `retryAfter` seconds |
 | `PrismProviderOverloadedException` | A provider maps temporary capacity exhaustion |
 | `PrismRequestTooLargeException` | A provider maps an oversized request |

@@ -193,9 +193,9 @@ it('omits absent failure usage from legacy error JSON and keeps private exceptio
     $event = new ErrorEvent('id', 123, 'error', 'owned', false);
     expect($event->toArray())->toBe(['id' => 'id', 'timestamp' => 123, 'error_type' => 'error', 'message' => 'owned', 'recoverable' => false, 'metadata' => null])
         ->and(json_encode(new PrismException('private exception message')))->toBe('{"httpStatus":null,"responseBody":null}')
-        ->and(json_encode($event))->not->toContain('failure_usage', 'failureUsage');
+        ->and(json_encode($event))->not->toContain('failure_usage')->not->toContain('failureUsage');
     $e = new PrismRunException('run_failed', 'owned', ['secret' => 'do-not-serialize'], null);
-    expect(json_encode($e))->not->toContain('do-not-serialize', 'runData', 'failure_usage');
+    expect(json_encode($e))->not->toContain('do-not-serialize')->not->toContain('runData')->not->toContain('failure_usage');
 });
 
 it('distinguishes missing empty malformed and explicit zero reports', function (): void {
@@ -252,7 +252,7 @@ it('reports event failures as errored telemetry with provisional usage and no co
         ->and($seen[0])->toBeInstanceOf(GenerationErrored::class)
         ->and($seen[0]->failureUsage->usage->promptTokens)->toBe(11)
         ->and($seen[0]->failureUsage->usage->cacheWrite5mInputTokens)->toBe(2)
-        ->and(json_encode($seen[0]))->not->toContain('private body', 'private prompt')
+        ->and(json_encode($seen[0]))->not->toContain('private body')->not->toContain('private prompt')
         ->and(array_values(array_filter($events, fn (StreamEvent $e): bool => $e instanceof ErrorEvent))[0]->failureUsage->usage->cacheWrite1hInputTokens)->toBe(3);
 });
 

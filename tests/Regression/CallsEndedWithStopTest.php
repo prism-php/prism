@@ -76,7 +76,7 @@ function stoppedCallsSend(string $provider, array $chunks, bool $approval = fals
     });
 
     $ran = $seen = [];
-    $tool = Tool::as('pay')->for('t')->withStringParameter('to', 't')->using(function (string $to) use (&$ran): string {
+    $tool = Tool::as('pay')->for('t')->withStringParameter('to', 't')->using(function (string $to = '') use (&$ran): string {
         $ran[] = $to;
 
         return 'PAID';

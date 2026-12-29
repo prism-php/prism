@@ -18,6 +18,55 @@ class MessageFields
     public const RESERVED = ['role', 'content', 'type', 'tool_calls', 'tool_call_id'];
 
     /**
+     * The keys that name a call, what it is given or what it returned. A user
+     * message's own attributes never set one of them either.
+     */
+    public const OF_A_CALL = ['call_id', 'tool_use_id', 'function', 'arguments', 'input', 'output'];
+
+    /**
+     * The C0 and C1 controls and DEL, the characters that change the direction
+     * text is shown in, and the line and paragraph separators.
+     */
+    public const CONTROLS = '\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}';
+
+    /**
+     * Whether a key of `$data` holds one of CONTROLS, or is one of `$fields`
+     * only to a reader: without the characters that show as nothing, the
+     * spaces at its ends and look-alike letters of another case. A field in
+     * plain letters, in any casing, is not disguised. A key that is not valid
+     * UTF-8 is left to the writing of the request, which refuses it.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @param  list<string>  $fields  lower case
+     */
+    public static function disguises(array $data, array $fields): bool
+    {
+        foreach (array_keys($data) as $key) {
+            if (! is_string($key)) {
+                continue;
+            }
+
+            if (! mb_check_encoding($key, 'UTF-8')) {
+                continue;
+            }
+
+            if (preg_match('/['.self::CONTROLS.']/u', $key) === 1) {
+                return true;
+            }
+
+            $read = (string) preg_replace('/(?!\p{Z})['.ToolCallIdText::ENDS.']/u', '', $key);
+            $read = (string) preg_replace('/\A\p{Z}+|\p{Z}+\z/u', '', $read);
+            $read = mb_convert_case($read, MB_CASE_FOLD_SIMPLE, 'UTF-8');
+
+            if (in_array($read, $fields, true) && ! in_array(strtolower($key), $fields, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param  array<array-key, mixed>  $data
      * @param  list<array-key>  $owned  the fields the mapping writes; the reserved keys are always added
      * @return array<array-key, mixed>
