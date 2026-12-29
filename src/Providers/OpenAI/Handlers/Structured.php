@@ -7,12 +7,15 @@ namespace Prism\Prism\Providers\OpenAI\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
-use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Concerns\HandlesStructuredJson;
-use Prism\Prism\Concerns\ManagesStructuredSteps;
+use Prism\Prism\Contracts\StructuredStepHandler;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\StructuredMode;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\OpenAI\Concerns\ExtractsCitations;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
@@ -26,58 +29,41 @@ use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Providers\OpenAI\Support\StructuredModeResolver;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
-use Prism\Prism\Structured\ResponseBuilder;
-use Prism\Prism\Structured\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ProviderTool;
-use Prism\Prism\ValueObjects\ToolResult;
 
-class Structured
+class Structured implements StructuredStepHandler
 {
-    use CallsTools;
     use ExtractsCitations;
     use HandlesStructuredJson;
-    use ManagesStructuredSteps;
     use MapsFinishReason;
     use MapsUsage;
     use ProcessRateLimits;
     use ValidatesResponse;
 
-    protected ResponseBuilder $responseBuilder;
-
-    public function __construct(protected PendingRequest $client)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client) {}
 
     public function handle(Request $request): StructuredResponse
+    {
+        return (new GenerationLoop)->structured($this, $request);
+    }
+
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
         $response = match ($request->mode()) {
             StructuredMode::Auto => $this->handleAutoMode($request),
             StructuredMode::Structured => $this->handleStructuredMode($request),
             StructuredMode::Json => $this->handleJsonMode($request),
-
         };
 
         $this->validateResponse($response);
 
         $data = $response->json();
 
-        /** @var array<array-key, mixed> $output */
-        $output = data_get($data, 'output', []);
-
         $finishReason = $this->mapFinishReason($data);
-
-        $request->addMessage(new AssistantMessage(
-            content: OutputItems::text($output),
-            toolCalls: $finishReason === FinishReason::ToolCalls
-                ? ToolCallMap::map($this->extractFunctionCalls($data), $this->extractReasoningOutput($data))
-                : [],
-            additionalContent: OutputItems::replayContent($output, $finishReason),
-        ));
 
         if ($this->exceededMaxOutputTokens($data, $finishReason)) {
             throw new PrismException(sprintf(
@@ -87,87 +73,38 @@ class Structured
             ));
         }
 
-        return $finishReason === FinishReason::ToolCalls
-            ? $this->handleToolCalls($data, $request, $response)
-            : $this->handleFinalStop($data, $request, $response);
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleToolCalls(array $data, Request $request, ClientResponse $clientResponse): StructuredResponse
-    {
-        $toolResults = $this->callTools(
-            $request->tools(),
-            ToolCallMap::map($this->extractFunctionCalls($data)),
-        );
-
-        $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        $this->addStep($data, $request, $clientResponse, $toolResults);
-
-        if ($this->shouldContinue($request)) {
-            return $this->handle($request);
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleFinalStop(array $data, Request $request, ClientResponse $clientResponse): StructuredResponse
-    {
-        $this->addStep($data, $request, $clientResponse);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @param  ToolResult[]  $toolResults
-     */
-    protected function addStep(array $data, Request $request, ClientResponse $clientResponse, array $toolResults = []): void
-    {
-        $finishReason = $this->mapFinishReason($data);
-        $isStructuredStep = $finishReason !== FinishReason::ToolCalls;
-
         /** @var array<array-key, mixed> $output */
         $output = data_get($data, 'output', []);
-
-        $toolCalls = $finishReason === FinishReason::ToolCalls
-            ? ToolCallMap::map(
-                $this->extractFunctionCalls($data),
-                $this->extractReasoningOutput($data),
-            )
+        $endedInToolCalls = $finishReason === FinishReason::ToolCalls;
+        $text = $endedInToolCalls ? OutputItems::text($output) : OutputItems::finalMessageText($output);
+        $replayContent = OutputItems::replayContent($output, $finishReason);
+        $toolCalls = $endedInToolCalls
+            ? ToolCallMap::map($this->extractFunctionCalls($data), $this->extractReasoningOutput($data))
             : [];
 
-        $text = $isStructuredStep ? OutputItems::finalMessageText($output) : OutputItems::text($output);
-
-        $this->responseBuilder->addStep(new Step(
-            text: $text,
+        return new StepResult(
+            message: new AssistantMessage(OutputItems::text($output), $toolCalls, $replayContent),
             finishReason: $finishReason,
+            continuation: $endedInToolCalls ? Continuation::Continue : Continuation::Stop,
+            text: $text,
+            toolCalls: $toolCalls,
+            executableToolCalls: $toolCalls,
             usage: $this->mapUsage($data),
             meta: new Meta(
                 id: data_get($data, 'id'),
                 model: data_get($data, 'model'),
-                rateLimits: $this->processRateLimits($clientResponse),
+                rateLimits: $this->processRateLimits($response),
                 serviceTier: data_get($data, 'service_tier'),
             ),
-            messages: $request->messages(),
-            systemPrompts: $request->systemPrompts(),
             additionalContent: [
                 ...Arr::whereNotNull([
                     'citations' => $this->extractCitations($data),
                 ]),
-                ...OutputItems::replayContent($output, $finishReason),
+                ...$replayContent,
             ],
-            structured: $isStructuredStep && $finishReason !== FinishReason::Refusal ? $this->extractStructuredData($text) : [],
-            toolCalls: $toolCalls,
-            toolResults: $toolResults,
+            structured: $endedInToolCalls || $finishReason === FinishReason::Refusal ? [] : $this->extractStructuredData($text),
             raw: $data,
-        ));
+        );
     }
 
     /**

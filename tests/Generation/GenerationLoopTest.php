@@ -1,0 +1,262 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Generation;
+
+use Generator;
+use Illuminate\Support\Facades\Http;
+use Prism\Prism\Contracts\Message;
+use Prism\Prism\Contracts\StreamStepHandler;
+use Prism\Prism\Contracts\TextStepHandler;
+use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Enums\Provider;
+use Prism\Prism\Enums\ToolChoice;
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
+use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\Events\StepFinishEvent;
+use Prism\Prism\Streaming\Events\StreamEndEvent;
+use Prism\Prism\Streaming\Events\StreamEvent;
+use Prism\Prism\Streaming\Events\StreamStartEvent;
+use Prism\Prism\Streaming\Events\TextDeltaEvent;
+use Prism\Prism\Text\Request;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\Usage;
+use Tests\Fixtures\FixtureResponse;
+
+class ScriptedTextHandler implements TextStepHandler
+{
+    /** @var array<int, array<int, Message>> */
+    public array $sentMessages = [];
+
+    /** @var array<int, string|ToolChoice|null> */
+    public array $toolChoices = [];
+
+    /**
+     * @param  StepResult[]  $results
+     */
+    public function __construct(protected array $results) {}
+
+    public function step(Request $request, StepContext $context): StepResult
+    {
+        $this->sentMessages[] = $request->messages();
+        $this->toolChoices[] = $request->toolChoice();
+
+        return array_shift($this->results);
+    }
+}
+
+class ScriptedStreamHandler implements StreamStepHandler
+{
+    /**
+     * @param  StepResult[]  $results
+     */
+    public function __construct(protected array $results, protected int $startEventsPerStep = 1) {}
+
+    /**
+     * @return Generator<int, StreamEvent, mixed, StepResult>
+     */
+    public function step(Request $request, StepContext $context): Generator
+    {
+        $result = array_shift($this->results);
+
+        for ($i = 0; $i < $this->startEventsPerStep; $i++) {
+            yield new StreamStartEvent(EventID::generate(), time(), 'model', 'scripted');
+        }
+
+        yield new TextDeltaEvent(EventID::generate(), time(), $result->text, $result->messageId);
+
+        return $result;
+    }
+}
+
+function loopRequest(int $maxSteps, string|ToolChoice|null $toolChoice = null): Request
+{
+    $pending = Prism::text()
+        ->using(Provider::OpenAI, 'model')
+        ->withPrompt('What is the weather?')
+        ->withTools([
+            Tool::as('weather')->for('Weather')->withStringParameter('city', 'City')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withMaxSteps($maxSteps);
+
+    if ($toolChoice !== null) {
+        $pending->withToolChoice($toolChoice);
+    }
+
+    return $pending->toRequest();
+}
+
+function toolStep(Continuation $continuation = Continuation::Continue): StepResult
+{
+    $toolCalls = [new ToolCall('call_1', 'weather', ['city' => 'Detroit'])];
+
+    return new StepResult(
+        message: new AssistantMessage('', $toolCalls, ['replay' => 'data']),
+        finishReason: FinishReason::ToolCalls,
+        continuation: $continuation,
+        toolCalls: $toolCalls,
+        executableToolCalls: $toolCalls,
+        usage: new Usage(10, 5, cacheReadInputTokens: 3),
+    );
+}
+
+function finalStep(): StepResult
+{
+    return new StepResult(
+        message: new AssistantMessage('It is sunny.'),
+        finishReason: FinishReason::Stop,
+        text: 'It is sunny.',
+        usage: new Usage(20, 7),
+    );
+}
+
+arch('the loop does not know about any provider')
+    ->expect('Prism\Prism\Generation')
+    ->not->toUse('Prism\Prism\Providers');
+
+it('runs tools and sends their results with the next step', function (): void {
+    $handler = new ScriptedTextHandler([toolStep(), finalStep()]);
+
+    (new GenerationLoop)->text($handler, loopRequest(3));
+
+    $sent = $handler->sentMessages[1];
+
+    expect(array_map(class_basename(...), $sent))->toBe(['UserMessage', 'AssistantMessage', 'ToolResultMessage'])
+        ->and($sent[1]->additionalContent)->toBe(['replay' => 'data'])
+        ->and($sent[2]->toolResults[0]->result)->toBe('Sunny in Detroit');
+});
+
+it('returns the last answer with the steps and usage of the whole generation', function (): void {
+    $response = (new GenerationLoop)->text(new ScriptedTextHandler([toolStep(), finalStep()]), loopRequest(3));
+
+    expect($response->text)->toBe('It is sunny.')
+        ->and($response->messages->last()->content)->toBe('It is sunny.')
+        ->and($response->steps)->toHaveCount(2)
+        ->and($response->steps[0]->toolResults[0]->result)->toBe('Sunny in Detroit')
+        ->and($response->usage->promptTokens)->toBe(30);
+});
+
+it('stops forcing a tool once one has been called', function (): void {
+    $handler = new ScriptedTextHandler([toolStep(), finalStep()]);
+
+    (new GenerationLoop)->text($handler, loopRequest(3, ToolChoice::Any));
+
+    expect($handler->toolChoices)->toBe([ToolChoice::Any, ToolChoice::Auto]);
+});
+
+it('does not run tool calls a step only records', function (): void {
+    $toolCalls = [new ToolCall('call_1', 'weather', ['city' => 'Detroit'])];
+    $cutOff = new StepResult(
+        message: new AssistantMessage('Let me check'),
+        finishReason: FinishReason::Length,
+        toolCalls: $toolCalls,
+    );
+
+    $response = (new GenerationLoop)->text(new ScriptedTextHandler([$cutOff]), loopRequest(3));
+
+    expect($response->steps[0]->toolCalls)->toBe($toolCalls)
+        ->and($response->steps[0]->toolResults)->toBe([]);
+});
+
+it('continues a paused step without a tool result message', function (): void {
+    $paused = new StepResult(
+        message: new AssistantMessage('Searching'),
+        finishReason: FinishReason::Pause,
+        continuation: Continuation::Continue,
+    );
+    $handler = new ScriptedTextHandler([$paused, finalStep()]);
+
+    (new GenerationLoop)->text($handler, loopRequest(3, ToolChoice::Any));
+
+    expect(array_map(class_basename(...), $handler->sentMessages[1]))->toBe(['UserMessage', 'AssistantMessage'])
+        ->and($handler->toolChoices[1])->toBe(ToolChoice::Any);
+});
+
+it('stops at the step limit after running the tools', function (): void {
+    $handler = new ScriptedTextHandler([toolStep(), finalStep()]);
+
+    $response = (new GenerationLoop)->text($handler, loopRequest(1));
+
+    expect($response->steps)->toHaveCount(1)
+        ->and($response->finishReason)->toBe(FinishReason::ToolCalls)
+        ->and($response->toolResults)->toHaveCount(1);
+});
+
+it('gives a step that requires another one exactly one past the limit', function (): void {
+    $handler = new ScriptedTextHandler([
+        toolStep(Continuation::Require), toolStep(Continuation::Require), toolStep(Continuation::Require), finalStep(),
+    ]);
+
+    $response = (new GenerationLoop)->text($handler, loopRequest(2));
+
+    expect($response->steps)->toHaveCount(3);
+});
+
+it('adds the step events and one start and end event to a stream', function (): void {
+    $handler = new ScriptedStreamHandler([toolStep(), finalStep()]);
+
+    $events = iterator_to_array((new GenerationLoop)->stream($handler, loopRequest(3)));
+
+    expect(array_map(class_basename(...), $events))->toBe([
+        'StreamStartEvent',
+        'StepStartEvent', 'TextDeltaEvent', 'ToolResultEvent', 'StepFinishEvent',
+        'StepStartEvent', 'TextDeltaEvent', 'StepFinishEvent',
+        'StreamEndEvent',
+    ]);
+
+    $end = end($events);
+
+    expect($end)->toBeInstanceOf(StreamEndEvent::class)
+        ->and($end->finishReason)->toBe(FinishReason::Stop)
+        ->and($end->usage->toArray())->toBe([
+            'prompt_tokens' => 30,
+            'completion_tokens' => 12,
+            'cache_write_input_tokens' => null,
+            'cache_read_input_tokens' => 3,
+            'thought_tokens' => null,
+        ]);
+});
+
+it('forwards one start event when a response sends it twice', function (): void {
+    $handler = new ScriptedStreamHandler([finalStep()], startEventsPerStep: 2);
+
+    $events = iterator_to_array((new GenerationLoop)->stream($handler, loopRequest(1)));
+
+    expect(array_map(class_basename(...), $events))->toBe([
+        'StreamStartEvent', 'StepStartEvent', 'TextDeltaEvent', 'StepFinishEvent', 'StreamEndEvent',
+    ]);
+});
+
+it('sends the next request only when the stream is read past the finished step', function (): void {
+    FixtureResponse::fakeResponseSequence('v1/responses', 'openai/stream-with-tools-responses');
+
+    $events = Prism::text()
+        ->using(Provider::OpenAI, 'gpt-4o')
+        ->withPrompt('What time is the tigers game today and should I wear a coat?')
+        ->withTools([
+            Tool::as('weather')->for('Weather')->withStringParameter('city', 'City')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+            Tool::as('search')->for('Search')->withStringParameter('query', 'Query')
+                ->using(fn (string $query): string => "Results for {$query}"),
+        ])
+        ->withMaxSteps(3)
+        ->asStream();
+
+    while (! $events->current() instanceof StepFinishEvent) {
+        $events->next();
+    }
+
+    Http::assertSentCount(1);
+
+    $events->next();
+
+    Http::assertSentCount(2);
+});

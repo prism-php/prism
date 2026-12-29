@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Anthropic\Handlers;
 
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response as HttpResponse;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
-use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Contracts\PrismRequest;
-use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Contracts\StructuredStepHandler;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
+use Prism\Prism\Providers\Anthropic\Concerns\DeterminesContinuation;
 use Prism\Prism\Providers\Anthropic\Concerns\ExtractsAdditionalContent;
 use Prism\Prism\Providers\Anthropic\Concerns\ExtractsProviderToolCalls;
 use Prism\Prism\Providers\Anthropic\Concerns\ExtractsText;
@@ -26,59 +31,66 @@ use Prism\Prism\Providers\Anthropic\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Anthropic\Maps\ToolMap;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response;
-use Prism\Prism\Structured\ResponseBuilder;
-use Prism\Prism\Structured\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ProviderTool;
 use Prism\Prism\ValueObjects\ToolCall;
-use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\ValueObjects\Usage;
 
-class Structured
+class Structured implements StructuredStepHandler
 {
-    use CallsTools, ExtractsAdditionalContent, ExtractsProviderToolCalls, ExtractsText, HandlesHttpRequests, ProcessesRateLimits, ResolvesThinking;
-
-    protected ResponseBuilder $responseBuilder;
+    use DeterminesContinuation, ExtractsAdditionalContent, ExtractsProviderToolCalls, ExtractsText, HandlesHttpRequests, ProcessesRateLimits, ResolvesThinking;
 
     protected AnthropicStructuredStrategy $strategy;
 
     public function __construct(protected PendingRequest $client, protected StructuredRequest $request)
     {
-        $this->responseBuilder = new ResponseBuilder;
         $this->strategy = self::createStrategy($request);
     }
 
     public function handle(): Response
     {
-        if ($this->responseBuilder->steps->isEmpty()) {
+        return (new GenerationLoop)->structured($this, $this->request);
+    }
+
+    #[\Override]
+    public function step(StructuredRequest $request, StepContext $context): StepResult
+    {
+        if ($context->number === 1) {
             $this->strategy->appendMessages();
         }
 
-        $this->sendRequest();
+        $httpResponse = $this->sendRequest(static::buildHttpRequestPayload($request));
 
-        $data = $this->httpResponse->json();
-
-        $tempResponse = $this->buildTempResponse();
-
+        $data = $httpResponse->json();
+        $response = $this->buildResponse($httpResponse);
         $toolCalls = $this->extractToolCalls($data);
+        $customToolCalls = $this->filterCustomToolCalls($toolCalls);
 
-        $this->request->addMessage(new AssistantMessage(
-            content: $this->extractText($data),
+        // Calling the structured output tool gives the answer, so the step is
+        // the last one even when it also called custom tools.
+        $hasStructuredTool = count($customToolCalls) < count($toolCalls);
+
+        return new StepResult(
+            message: new AssistantMessage(
+                content: $this->extractText($data),
+                toolCalls: $toolCalls,
+                additionalContent: $response->additionalContent
+            ),
+            finishReason: $response->finishReason,
+            continuation: $hasStructuredTool
+                ? Continuation::Stop
+                : $this->continuationFor($response->finishReason, $toolCalls),
+            text: $response->text,
             toolCalls: $toolCalls,
-            additionalContent: $tempResponse->additionalContent
-        ));
-
-        if ($tempResponse->finishReason === FinishReason::ToolCalls && $toolCalls !== []) {
-            return $this->handleToolCalls($toolCalls, $tempResponse);
-        }
-
-        if ($tempResponse->finishReason === FinishReason::Pause) {
-            return $this->handlePause($tempResponse);
-        }
-
-        return $this->handleStop($tempResponse);
+            executableToolCalls: $customToolCalls,
+            providerToolCalls: $this->extractProviderToolCalls($data),
+            usage: $response->usage,
+            meta: $response->meta,
+            additionalContent: $response->additionalContent,
+            structured: $hasStructuredTool || $customToolCalls === [] ? ($response->structured ?? []) : [],
+            raw: $data,
+        );
     }
 
     /**
@@ -147,66 +159,6 @@ class Structured
 
     /**
      * @param  ToolCall[]  $toolCalls
-     */
-    protected function handleToolCalls(array $toolCalls, Response $tempResponse): Response
-    {
-        $hasCustomTools = $this->hasCustomToolCalls($toolCalls);
-        $hasStructuredTool = $this->hasStructuredToolCall($toolCalls);
-
-        if ($hasCustomTools && $hasStructuredTool) {
-            return $this->executeCustomToolsAndFinalize($toolCalls, $tempResponse);
-        }
-
-        if ($hasCustomTools) {
-            return $this->executeCustomToolsAndContinue($toolCalls, $tempResponse);
-        }
-
-        return $this->finalizeWithToolCalls($toolCalls, $tempResponse);
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     */
-    protected function executeCustomToolsAndFinalize(array $toolCalls, Response $tempResponse): Response
-    {
-        $customToolCalls = $this->filterCustomToolCalls($toolCalls);
-        $toolResults = $this->callTools($this->request->tools(), $customToolCalls);
-        $this->addStep($toolCalls, $tempResponse, $toolResults);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     */
-    protected function executeCustomToolsAndContinue(array $toolCalls, Response $tempResponse): Response
-    {
-        $customToolCalls = $this->filterCustomToolCalls($toolCalls);
-        $toolResults = $this->callTools($this->request->tools(), $customToolCalls);
-
-        $this->request->addMessage(new ToolResultMessage($toolResults));
-        $this->request->resetToolChoice();
-        $this->addStep($toolCalls, $tempResponse, $toolResults);
-
-        if ($this->canContinue()) {
-            return $this->handle();
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     */
-    protected function finalizeWithToolCalls(array $toolCalls, Response $tempResponse): Response
-    {
-        $this->addStep($toolCalls, $tempResponse);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
      * @return ToolCall[]
      */
     protected function filterCustomToolCalls(array $toolCalls): array
@@ -217,130 +169,9 @@ class Structured
         );
     }
 
-    protected function canContinue(): bool
+    protected function buildResponse(HttpResponse $httpResponse): Response
     {
-        return $this->responseBuilder->steps->count() < $this->request->maxSteps();
-    }
-
-    /**
-     * A long-running server tool paused the turn (`pause_turn`). The paused
-     * assistant content is already on the request, so re-sending it lets the
-     * model resume the same turn.
-     */
-    protected function handlePause(Response $tempResponse): Response
-    {
-        $this->addStep([], $tempResponse);
-
-        if ($this->canContinue()) {
-            return $this->handle();
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    protected function handleStop(Response $tempResponse): Response
-    {
-        $this->addStep([], $tempResponse);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     */
-    protected function hasCustomToolCalls(array $toolCalls): bool
-    {
-        foreach ($toolCalls as $call) {
-            if ($call->name !== ToolStructuredStrategy::STRUCTURED_OUTPUT_TOOL_NAME) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     */
-    protected function hasStructuredToolCall(array $toolCalls): bool
-    {
-        foreach ($toolCalls as $call) {
-            if ($call->name === ToolStructuredStrategy::STRUCTURED_OUTPUT_TOOL_NAME) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     * @param  ToolResult[]  $toolResults
-     */
-    protected function addStep(array $toolCalls, Response $tempResponse, array $toolResults = []): void
-    {
-        $data = $this->httpResponse->json();
-        $isStructuredStep = $this->determineIfStructuredStep($toolCalls, $toolResults);
-
-        $this->responseBuilder->addStep(new Step(
-            text: $tempResponse->text,
-            finishReason: $tempResponse->finishReason,
-            usage: $tempResponse->usage,
-            meta: $tempResponse->meta,
-            messages: $this->request->messages(),
-            systemPrompts: $this->request->systemPrompts(),
-            additionalContent: $tempResponse->additionalContent,
-            structured: $isStructuredStep ? ($tempResponse->structured ?? []) : [],
-            toolCalls: $toolCalls,
-            providerToolCalls: $this->extractProviderToolCalls($data),
-            toolResults: $toolResults,
-            raw: $data,
-        ));
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     * @param  ToolResult[]  $toolResults
-     */
-    protected function determineIfStructuredStep(array $toolCalls, array $toolResults): bool
-    {
-        if ($this->hasOnlyStructuredTools($toolCalls)) {
-            return true;
-        }
-        if ($this->isInitialStep($toolResults)) {
-            return true;
-        }
-
-        return $this->includesStructuredTool($toolCalls);
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     */
-    protected function hasOnlyStructuredTools(array $toolCalls): bool
-    {
-        return ! $this->hasCustomToolCalls($toolCalls);
-    }
-
-    /**
-     * @param  ToolResult[]  $toolResults
-     */
-    protected function isInitialStep(array $toolResults): bool
-    {
-        return $toolResults === [];
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     */
-    protected function includesStructuredTool(array $toolCalls): bool
-    {
-        return $this->hasStructuredToolCall($toolCalls);
-    }
-
-    protected function buildTempResponse(): Response
-    {
-        $data = $this->httpResponse->json();
+        $data = $httpResponse->json();
 
         $baseResponse = new Response(
             steps: new Collection,
@@ -357,11 +188,11 @@ class Structured
             meta: new Meta(
                 id: data_get($data, 'id'),
                 model: data_get($data, 'model'),
-                rateLimits: $this->processRateLimits($this->httpResponse)
+                rateLimits: $this->processRateLimits($httpResponse)
             ),
             additionalContent: $this->extractAdditionalContent($data)
         );
 
-        return $this->strategy->mutateResponse($this->httpResponse, $baseResponse);
+        return $this->strategy->mutateResponse($httpResponse, $baseResponse);
     }
 }

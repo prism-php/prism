@@ -10,6 +10,8 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Tests\Fixtures\FixtureResponse;
 
 describe('Structured output with tools for OpenAI', function (): void {
@@ -190,5 +192,38 @@ describe('Structured output with tools for OpenAI', function (): void {
         expect($response->steps)->not()->toBeEmpty();
         expect($response->toolCalls)->toBeArray();
         expect($response->toolResults)->toBeArray();
+    });
+
+    it('includes the tool call and its result in the messages of a tool step', function (): void {
+        FixtureResponse::fakeResponseSequence('v1/responses', 'openai/structured-with-single-tool');
+
+        $response = Prism::structured()
+            ->using(Provider::OpenAI, 'gpt-4o')
+            ->withSchema(new ObjectSchema(
+                'weather_analysis',
+                'Analysis of weather conditions',
+                [
+                    new StringSchema('summary', 'A summary of the weather', true),
+                    new StringSchema('recommendation', 'A recommendation based on weather', true),
+                ],
+                ['summary', 'recommendation']
+            ))
+            ->withTools([
+                (new Tool)
+                    ->as('get_weather')
+                    ->for('Get current weather for a location')
+                    ->withStringParameter('location', 'The city and state')
+                    ->using(fn (string $location): string => "Weather in {$location}: 72°F, sunny"),
+            ])
+            ->withMaxSteps(3)
+            ->withPrompt('What is the weather in San Francisco and should I wear a coat?')
+            ->asStructured();
+
+        [$assistant, $results] = array_slice($response->steps[0]->messages, -2);
+
+        expect($assistant)->toBeInstanceOf(AssistantMessage::class)
+            ->and($assistant->toolCalls[0]->name)->toBe('get_weather')
+            ->and($results)->toBeInstanceOf(ToolResultMessage::class)
+            ->and($results->toolResults[0]->result)->toBe('Weather in San Francisco, CA: 72°F, sunny');
     });
 });

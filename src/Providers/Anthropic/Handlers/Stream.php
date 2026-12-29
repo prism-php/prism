@@ -8,9 +8,13 @@ use Generator;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
-use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Contracts\StreamStepHandler;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
+use Prism\Prism\Providers\Anthropic\Concerns\DeterminesContinuation;
 use Prism\Prism\Providers\Anthropic\Concerns\ExtractsAdditionalContent;
 use Prism\Prism\Providers\Anthropic\Maps\CitationsMapper;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
@@ -20,9 +24,6 @@ use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\ProviderToolEvent;
-use Prism\Prism\Streaming\Events\StepFinishEvent;
-use Prism\Prism\Streaming\Events\StepStartEvent;
-use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\StreamStartEvent;
 use Prism\Prism\Streaming\Events\TextCompleteEvent;
@@ -37,15 +38,14 @@ use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Citation;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\Usage;
 use Psr\Http\Message\StreamInterface;
 use Throwable;
 
-class Stream
+class Stream implements StreamStepHandler
 {
-    use CallsTools, ExtractsAdditionalContent;
+    use DeterminesContinuation, ExtractsAdditionalContent;
 
     protected AnthropicStreamState $state;
 
@@ -59,17 +59,19 @@ class Stream
      */
     public function handle(Request $request): Generator
     {
-        $this->state->reset();
-        $response = $this->sendRequest($request);
-
-        yield from $this->processStream($response, $request);
+        return (new GenerationLoop)->stream($this, $request);
     }
 
     /**
-     * @return Generator<StreamEvent>
+     * @return Generator<int, StreamEvent, mixed, StepResult>
      */
-    protected function processStream(Response $response, Request $request, int $depth = 0): Generator
+    #[\Override]
+    public function step(Request $request, StepContext $context): Generator
     {
+        $this->state->reset();
+
+        $response = $this->sendRequest($request);
+
         while (! $response->getBody()->eof()) {
             $event = $this->parseNextSSEEvent($response->getBody());
 
@@ -79,11 +81,7 @@ class Stream
 
             $streamEvent = $this->processEvent($event);
 
-            if ($streamEvent instanceof Generator) {
-                foreach ($streamEvent as $event) {
-                    yield $event;
-                }
-            } elseif ($streamEvent instanceof StreamEvent) {
+            if ($streamEvent instanceof StreamEvent) {
                 yield $streamEvent;
             }
         }
@@ -94,33 +92,23 @@ class Stream
             yield $unfinishedBlockEvent;
         }
 
-        $this->finalizeStepUsage();
-
         $additionalContent = $this->stepAdditionalContent();
-        $toolCalls = $this->executableToolCalls();
+        $finishReason = $this->state->finishReason() ?? FinishReason::Stop;
+        $toolCalls = $finishReason === FinishReason::ToolCalls ? $this->executableToolCalls() : [];
 
-        if ($this->state->finishReason() === FinishReason::ToolCalls && $toolCalls !== []) {
-            yield from $this->handleToolCalls($request, $depth, $toolCalls, $additionalContent);
-
-            return;
-        }
-
-        if ($this->state->finishReason() === FinishReason::Pause) {
-            yield from $this->handlePause($request, $depth, $additionalContent);
-
-            return;
-        }
-
-        $this->state->markStepFinished();
-        yield new StepFinishEvent(
-            id: EventID::generate(),
-            timestamp: time(),
+        return new StepResult(
+            message: new AssistantMessage($this->state->currentText(), $toolCalls, $additionalContent),
+            finishReason: $finishReason,
+            continuation: $this->continuationFor($finishReason, $toolCalls),
+            text: $this->state->currentText(),
+            toolCalls: $toolCalls,
+            executableToolCalls: $toolCalls,
             usage: $this->state->stepUsage(),
             additionalContent: $additionalContent,
-            finishReason: $this->state->finishReason() ?? FinishReason::Stop,
+            messageId: $this->state->messageId(),
+            citations: $this->state->citations() !== [] ? $this->state->citations() : null,
+            streamEndContent: $this->streamEndContent($additionalContent),
         );
-
-        yield $this->emitStreamEndEvent($additionalContent);
     }
 
     /**
@@ -143,13 +131,6 @@ class Stream
         $this->state->resetBlockContext();
 
         return $event;
-    }
-
-    protected function finalizeStepUsage(): void
-    {
-        if ($this->state->stepUsage() instanceof Usage) {
-            $this->state->addUsage($this->state->stepUsage());
-        }
     }
 
     /**
@@ -225,9 +206,8 @@ class Stream
 
     /**
      * @param  array<string, mixed>  $event
-     * @return StreamEvent|Generator<StreamEvent>|null
      */
-    protected function processEvent(array $event): StreamEvent|Generator|null
+    protected function processEvent(array $event): ?StreamEvent
     {
         return match ($event['type'] ?? null) {
             'message_start' => $this->handleMessageStart($event),
@@ -244,9 +224,8 @@ class Stream
 
     /**
      * @param  array<string, mixed>  $event
-     * @return Generator<StreamEvent>
      */
-    protected function handleMessageStart(array $event): Generator
+    protected function handleMessageStart(array $event): StreamStartEvent
     {
         $message = $event['message'] ?? [];
         $this->state->withMessageId($message['id'] ?? EventID::generate());
@@ -262,26 +241,12 @@ class Stream
             ));
         }
 
-        // Only emit StreamStartEvent once per streaming session
-        if ($this->state->shouldEmitStreamStart()) {
-            $this->state->markStreamStarted();
-
-            yield new StreamStartEvent(
-                id: EventID::generate(),
-                timestamp: time(),
-                model: $message['model'] ?? 'unknown',
-                provider: 'anthropic'
-            );
-        }
-
-        if ($this->state->shouldEmitStepStart()) {
-            $this->state->markStepStarted();
-
-            yield new StepStartEvent(
-                id: EventID::generate(),
-                timestamp: time()
-            );
-        }
+        return new StreamStartEvent(
+            id: EventID::generate(),
+            timestamp: time(),
+            model: $message['model'] ?? 'unknown',
+            provider: 'anthropic'
+        );
     }
 
     /**
@@ -425,7 +390,7 @@ class Stream
     /**
      * @param  array<string, mixed>  $event
      */
-    protected function handleMessageStop(array $event): ?StreamEndEvent
+    protected function handleMessageStop(array $event): null
     {
         if (! $this->state->finishReason() instanceof FinishReason) {
             $this->state->withFinishReason(FinishReason::Stop);
@@ -439,21 +404,15 @@ class Stream
      * (`content_blocks`, `thinking_blocks`), which are on `StepFinishEvent`.
      *
      * @param  array<string, mixed>  $stepAdditionalContent
+     * @return array<string, mixed>
      */
-    protected function emitStreamEndEvent(array $stepAdditionalContent = []): StreamEndEvent
+    protected function streamEndContent(array $stepAdditionalContent): array
     {
-        return new StreamEndEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            finishReason: $this->state->finishReason() ?? FinishReason::Stop,
-            usage: $this->state->usage() ?? new Usage(0, 0),
-            citations: $this->state->citations() !== [] ? $this->state->citations() : null,
-            additionalContent: [
-                'thinking' => $stepAdditionalContent['thinking'] ?? null,
-                'thinking_signature' => $stepAdditionalContent['thinking_signature'] ?? null,
-                ...Arr::only($stepAdditionalContent, ['stop_reason', 'stop_details', 'fallbacks', 'usage_iterations']),
-            ]
-        );
+        return [
+            'thinking' => $stepAdditionalContent['thinking'] ?? null,
+            'thinking_signature' => $stepAdditionalContent['thinking_signature'] ?? null,
+            ...Arr::only($stepAdditionalContent, ['stop_reason', 'stop_details', 'fallbacks', 'usage_iterations']),
+        ];
     }
 
     /**
@@ -654,80 +613,6 @@ class Stream
             toolCall: $toolCallObj,
             messageId: $this->state->messageId()
         );
-    }
-
-    /**
-     * @param  ToolCall[]  $toolCalls
-     * @param  array<string, mixed>  $additionalContent
-     * @return Generator<StreamEvent>
-     */
-    protected function handleToolCalls(Request $request, int $depth, array $toolCalls, array $additionalContent): Generator
-    {
-        $toolResults = [];
-        yield from $this->callToolsAndYieldEvents($request->tools(), $toolCalls, $this->state->messageId(), $toolResults);
-
-        $this->state->markStepFinished();
-        yield new StepFinishEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            usage: $this->state->stepUsage(),
-            additionalContent: $additionalContent,
-            finishReason: FinishReason::ToolCalls,
-        );
-
-        $request->addMessage(new AssistantMessage(
-            content: $this->state->currentText(),
-            toolCalls: $toolCalls,
-            additionalContent: $additionalContent,
-        ));
-
-        $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        yield from $this->continueOrEnd($request, $depth + 1, $additionalContent);
-    }
-
-    /**
-     * A long-running server tool paused the turn (`pause_turn`). The paused
-     * assistant content goes back unchanged so the model can resume the turn.
-     *
-     * @param  array<string, mixed>  $additionalContent
-     * @return Generator<StreamEvent>
-     */
-    protected function handlePause(Request $request, int $depth, array $additionalContent): Generator
-    {
-        $this->state->markStepFinished();
-        yield new StepFinishEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            usage: $this->state->stepUsage(),
-            additionalContent: $additionalContent,
-            finishReason: FinishReason::Pause,
-        );
-
-        $request->addMessage(new AssistantMessage(
-            content: $this->state->currentText(),
-            additionalContent: $additionalContent,
-        ));
-
-        yield from $this->continueOrEnd($request, $depth + 1, $additionalContent);
-    }
-
-    /**
-     * @param  array<string, mixed>  $additionalContent
-     * @return Generator<StreamEvent>
-     */
-    protected function continueOrEnd(Request $request, int $depth, array $additionalContent): Generator
-    {
-        if ($depth < $request->maxSteps()) {
-            $this->state->reset();
-            $nextResponse = $this->sendRequest($request);
-            yield from $this->processStream($nextResponse, $request, $depth);
-
-            return;
-        }
-
-        yield $this->emitStreamEndEvent($additionalContent);
     }
 
     /**

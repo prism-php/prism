@@ -7,8 +7,12 @@ namespace Prism\Prism\Providers\Mistral\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
-use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Contracts\TextStepHandler;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\Mistral\Concerns\ExtractsText;
 use Prism\Prism\Providers\Mistral\Concerns\ExtractsThinking;
 use Prism\Prism\Providers\Mistral\Concerns\MapsFinishReason;
@@ -20,17 +24,12 @@ use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
-use Prism\Prism\Text\ResponseBuilder;
-use Prism\Prism\Text\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ToolCall;
-use Prism\Prism\ValueObjects\ToolResult;
 
-class Text
+class Text implements TextStepHandler
 {
-    use CallsTools;
     use ExtractsText;
     use ExtractsThinking;
     use MapsFinishReason;
@@ -38,94 +37,46 @@ class Text
     use ProcessRateLimits;
     use ValidatesResponse;
 
-    protected ResponseBuilder $responseBuilder;
+    public function __construct(protected PendingRequest $client) {}
 
-    public function __construct(protected PendingRequest $client)
+    /**
+     * Mistral treats withMaxSteps(0) as no limit.
+     */
+    public function handle(Request $request): Response
     {
-        $this->responseBuilder = new ResponseBuilder;
+        return (new GenerationLoop(maxSteps: $request->maxSteps() ?: PHP_INT_MAX))->text($this, $request);
     }
 
-    public function handle(Request $request): Response
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
         $response = $this->sendRequest($request);
 
         $this->validateResponse($response);
 
         $data = $response->json();
+        $message = data_get($data, 'choices.0.message', []);
+        $finishReason = $this->mapFinishReason($data);
+        $text = $this->extractText($message);
+        $toolCalls = $this->mapToolCalls(data_get($message, 'tool_calls', []));
+        $endedInToolCalls = $finishReason === FinishReason::ToolCalls;
 
-        return match ($this->mapFinishReason($data)) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request, $response),
-            default => $this->handleStop($data, $request, $response),
-        };
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleToolCalls(array $data, Request $request, ClientResponse $clientResponse): Response
-    {
-        $toolCalls = $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', []));
-
-        $toolResults = $this->callTools($request->tools(), $toolCalls);
-
-        $this->addStep($data, $request, $clientResponse, $toolResults);
-
-        $request->addMessage(new AssistantMessage(
-            $this->extractText(data_get($data, 'choices.0.message', [])),
-            $toolCalls,
-        ));
-        $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        if ($this->shouldContinue($request)) {
-            return $this->handle($request);
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleStop(array $data, Request $request, ClientResponse $clientResponse): Response
-    {
-        $this->addStep($data, $request, $clientResponse);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    protected function shouldContinue(Request $request): bool
-    {
-        if ($request->maxSteps() === 0) {
-            return true;
-        }
-
-        return $this->responseBuilder->steps->count() < $request->maxSteps();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @param  ToolResult[]  $toolResults
-     */
-    protected function addStep(array $data, Request $request, ClientResponse $clientResponse, array $toolResults = []): void
-    {
-        $this->responseBuilder->addStep(new Step(
-            text: $this->extractText(data_get($data, 'choices.0.message', [])),
-            finishReason: $this->mapFinishReason($data),
-            toolCalls: $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', [])),
-            toolResults: $toolResults,
-            providerToolCalls: [],
+        return new StepResult(
+            message: new AssistantMessage($text, $endedInToolCalls ? $toolCalls : []),
+            finishReason: $finishReason,
+            continuation: $endedInToolCalls ? Continuation::Continue : Continuation::Stop,
+            text: $text,
+            toolCalls: $toolCalls,
+            executableToolCalls: $endedInToolCalls ? $toolCalls : [],
             usage: $this->mapUsage($data),
             meta: new Meta(
                 id: data_get($data, 'id'),
                 model: data_get($data, 'model'),
-                rateLimits: $this->processRateLimits($clientResponse),
+                rateLimits: $this->processRateLimits($response),
             ),
-            messages: $request->messages(),
-            systemPrompts: $request->systemPrompts(),
-            additionalContent: $this->extractThinking(data_get($data, 'choices.0.message', [])),
+            additionalContent: $this->extractThinking($message),
             raw: $data,
-        ));
+        );
     }
 
     protected function sendRequest(Request $request): ClientResponse
