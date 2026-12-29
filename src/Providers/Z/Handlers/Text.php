@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\NormalizesToolCallArguments;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Z\Concerns\MapsFinishReason;
@@ -30,6 +31,7 @@ class Text
     use CallsTools;
     use MapsFinishReason;
     use MapsUsage;
+    use NormalizesToolCallArguments;
 
     protected ResponseBuilder $responseBuilder;
 
@@ -131,7 +133,7 @@ class Text
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
             id: data_get($toolCall, 'id'),
             name: data_get($toolCall, 'function.name'),
-            arguments: data_get($toolCall, 'function.arguments'),
+            arguments: self::normalizeToolCallArguments(data_get($toolCall, 'function.arguments')),
         ), $toolCalls);
     }
 

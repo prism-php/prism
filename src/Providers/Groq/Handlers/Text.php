@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\NormalizesToolCallArguments;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Providers\Groq\Concerns\MapsUsage;
 use Prism\Prism\Providers\Groq\Concerns\ProcessRateLimits;
@@ -29,6 +30,7 @@ use Prism\Prism\ValueObjects\ToolResult;
 class Text
 {
     use CallsTools, MapsUsage, ProcessRateLimits, ValidateResponse;
+    use NormalizesToolCallArguments;
 
     protected ResponseBuilder $responseBuilder;
 
@@ -163,7 +165,7 @@ class Text
             return new ToolCall(
                 id: data_get($toolCall, 'id'),
                 name: $name,
-                arguments: $arguments ?: '{}',
+                arguments: self::normalizeToolCallArguments($arguments ?: '{}'),
             );
         }, $toolCalls);
     }

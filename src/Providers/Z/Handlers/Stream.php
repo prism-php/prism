@@ -12,6 +12,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use JsonException;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\NormalizesToolCallArguments;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Exceptions\PrismException;
@@ -42,6 +43,7 @@ use Psr\Http\Message\StreamInterface;
 class Stream
 {
     use CallsTools, MapsFinishReason, MapsUsage;
+    use NormalizesToolCallArguments;
 
     protected StreamState $state;
 
@@ -377,7 +379,7 @@ class Stream
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
             id: data_get($toolCall, 'id'),
             name: data_get($toolCall, 'name'),
-            arguments: data_get($toolCall, 'arguments'),
+            arguments: self::normalizeToolCallArguments(data_get($toolCall, 'arguments')),
         ), $toolCalls);
     }
 

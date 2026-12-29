@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Ollama\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\NormalizesToolCallArguments;
 use Prism\Prism\Providers\Ollama\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Ollama\Concerns\MapsUsage;
 use Prism\Prism\Providers\Ollama\Concerns\ValidatesResponse;
@@ -27,6 +28,7 @@ class Text
     use CallsTools;
     use MapsFinishReason;
     use MapsUsage;
+    use NormalizesToolCallArguments;
     use ValidatesResponse;
 
     protected ResponseBuilder $responseBuilder;
@@ -152,7 +154,7 @@ class Text
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
             id: data_get($toolCall, 'id') ?? '',
             name: data_get($toolCall, 'function.name'),
-            arguments: data_get($toolCall, 'function.arguments'),
+            arguments: self::normalizeToolCallArguments(data_get($toolCall, 'function.arguments')),
         ), $toolCalls);
     }
 }

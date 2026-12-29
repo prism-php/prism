@@ -10,6 +10,7 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\NormalizesToolCallArguments;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
@@ -45,6 +46,7 @@ use Throwable;
 class Stream
 {
     use CallsTools, MapsFinishReason, MapsUsage, ProcessRateLimits, ValidatesResponse;
+    use NormalizesToolCallArguments;
 
     protected StreamState $state;
 
@@ -367,8 +369,7 @@ class Stream
 
                 if (is_string($arguments) && $arguments !== '') {
                     try {
-                        $parsedArguments = json_decode($arguments, true, flags: JSON_THROW_ON_ERROR);
-                        $arguments = $parsedArguments;
+                        $arguments = self::normalizeToolCallArguments(json_decode($arguments, true, flags: JSON_THROW_ON_ERROR));
                     } catch (Throwable) {
                         $arguments = ['raw' => $arguments];
                     }

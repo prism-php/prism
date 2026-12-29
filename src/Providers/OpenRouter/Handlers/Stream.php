@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\NormalizesToolCallArguments;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Providers\OpenRouter\Concerns\BuildsRequestOptions;
@@ -45,6 +46,7 @@ class Stream
     use CallsTools;
     use MapsFinishReason;
     use MapsUsage;
+    use NormalizesToolCallArguments;
     use ValidatesResponses;
 
     protected OpenRouterStreamState $state;
@@ -509,8 +511,7 @@ class Stream
 
                 if (is_string($arguments) && $arguments !== '') {
                     try {
-                        $parsedArguments = json_decode($arguments, true, flags: JSON_THROW_ON_ERROR);
-                        $arguments = $parsedArguments;
+                        $arguments = self::normalizeToolCallArguments(json_decode($arguments, true, flags: JSON_THROW_ON_ERROR));
                     } catch (Throwable) {
                         $arguments = ['raw' => $arguments];
                     }
