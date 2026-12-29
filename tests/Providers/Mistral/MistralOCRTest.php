@@ -77,3 +77,14 @@ it('can combine all pages of the document to one single string', function (): vo
     expect($object->toText())->toContain('# Finish Reasons');
     expect($object->toText())->toContain('## Error Handling');
 });
+
+it('reads null pages and images as empty', function (): void {
+    expect(OCRResponse::fromResponse('mistral-ocr-latest', ['pages' => null])->pages)->toBe([]);
+
+    $response = OCRResponse::fromResponse('mistral-ocr-latest', [
+        'pages' => [['index' => 0, 'markdown' => '# Text Generation', 'images' => null]],
+    ]);
+
+    expect($response->toText())->toBe('# Text Generation')
+        ->and($response->pages[0]->images)->toBe([]);
+});

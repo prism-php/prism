@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests\Providers\Anthropic;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStructuredDecodingException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Providers\Anthropic\Handlers\Structured;
 use Prism\Prism\Schema\BooleanSchema;
@@ -390,3 +392,22 @@ it('allows automatic caching enabled via providerOptions', function (): void {
 
     expect($payload['cache_control'])->toBe(['type' => 'ephemeral']);
 });
+
+it('throws a structured decoding exception when the content is null', function (bool $useToolCalling): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'msg_null_content',
+        'type' => 'message',
+        'role' => 'assistant',
+        'model' => 'claude-sonnet-4-5',
+        'content' => null,
+        'stop_reason' => 'end_turn',
+        'usage' => ['input_tokens' => 11, 'output_tokens' => 2],
+    ])])->preventStrayRequests();
+
+    Prism::structured()
+        ->withSchema(new ObjectSchema('output', 'the output object', [new StringSchema('weather', 'The weather forecast')], ['weather']))
+        ->using(Provider::Anthropic, 'claude-sonnet-4-5')
+        ->withProviderOptions(['use_tool_calling' => $useToolCalling])
+        ->withPrompt('What is the weather?')
+        ->asStructured();
+})->with(['native' => false, 'tool calling' => true])->throws(PrismStructuredDecodingException::class);
