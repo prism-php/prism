@@ -141,7 +141,7 @@ Control the randomness of responses:
 ```php
 $response = Prism::text()
     ->using(Provider::XAI, 'grok-4')
-    ->withTemperature(0.7) // 0.0 = deterministic, 1.0 = very creative
+    ->usingTemperature(0.7) // 0.0 = deterministic, 1.0 = very creative
     ->withPrompt('Write a creative story')
     ->asText();
 ```
@@ -153,7 +153,7 @@ Control nucleus sampling:
 ```php
 $response = Prism::text()
     ->using(Provider::XAI, 'grok-4')
-    ->withTopP(0.9) // Consider top 90% probability mass
+    ->usingTopP(0.9) // Consider top 90% probability mass
     ->withPrompt('Generate diverse responses')
     ->asText();
 ```
