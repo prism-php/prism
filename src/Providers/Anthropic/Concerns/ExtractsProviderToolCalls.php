@@ -15,7 +15,7 @@ trait ExtractsProviderToolCalls
     protected function extractProviderToolCalls(array $data): array
     {
         $providerToolCalls = [];
-        $contents = data_get($data, 'content', []);
+        $contents = data_get($data, 'content') ?? [];
 
         foreach ($contents as $content) {
             $type = data_get($content, 'type', '');

@@ -22,7 +22,7 @@ trait ExtractsThinking
 
         foreach ($content as $block) {
             if (data_get($block, 'type') === 'thinking') {
-                $thinkingBlocks = data_get($block, 'thinking', []);
+                $thinkingBlocks = data_get($block, 'thinking') ?? [];
                 foreach ($thinkingBlocks as $thinkingBlock) {
                     $thinkingText .= data_get($thinkingBlock, 'text', '');
                 }

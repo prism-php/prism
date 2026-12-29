@@ -72,7 +72,7 @@ class ToolStructuredStrategy extends AnthropicStructuredStrategy
         $data = $httpResponse->json();
 
         $toolCalls = array_values(array_filter(
-            data_get($data, 'content', []),
+            data_get($data, 'content') ?? [],
             fn ($content): bool => data_get($content, 'type') === 'tool_use' && data_get($content, 'name') === self::STRUCTURED_OUTPUT_TOOL_NAME
         ));
 

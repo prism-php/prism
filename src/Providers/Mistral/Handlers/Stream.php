@@ -291,7 +291,7 @@ class Stream
      */
     protected function extractToolCalls(array $data, array $toolCalls): array
     {
-        $parts = data_get($data, 'choices.0.delta.tool_calls', []);
+        $parts = data_get($data, 'choices.0.delta.tool_calls') ?? [];
 
         foreach ($parts as $index => $part) {
             if (isset($part['function'])) {
@@ -388,7 +388,7 @@ class Stream
      */
     protected function hasToolCalls(array $data): bool
     {
-        $parts = data_get($data, 'choices.0.delta.tool_calls', []);
+        $parts = data_get($data, 'choices.0.delta.tool_calls') ?? [];
 
         foreach ($parts as $part) {
             if (isset($part['function'])) {
@@ -469,7 +469,7 @@ class Stream
 
             foreach ($content as $block) {
                 if (data_get($block, 'type') === 'thinking') {
-                    foreach (data_get($block, 'thinking', []) as $thinkingBlock) {
+                    foreach (data_get($block, 'thinking') ?? [] as $thinkingBlock) {
                         $thinking .= data_get($thinkingBlock, 'text', '');
                     }
                 }
