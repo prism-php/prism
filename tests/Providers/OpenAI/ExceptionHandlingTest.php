@@ -45,7 +45,7 @@ it('handles rate limit errors (429)', function (): void {
 
 it('handles provider overloaded errors (503)', function (): void {
     $mockResponse = createOpenAIMockResponse(503, [
-        'error' => ['type' => 'server_error', 'message' => 'The engine is currently overloaded, please try again later'],
+        'error' => ['type' => 'service_unavailable_error', 'code' => 'server_is_overloaded', 'message' => 'Overloaded'],
     ]);
     $exception = new RequestException($mockResponse);
 
