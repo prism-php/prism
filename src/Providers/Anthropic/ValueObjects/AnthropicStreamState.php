@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\Anthropic\ValueObjects;
 
+use Prism\Prism\Providers\Anthropic\Support\ToolInput;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\ValueObjects\Usage;
 
@@ -102,7 +103,7 @@ class AnthropicStreamState extends StreamState
 
         foreach ($this->contentBlockInputs as $index => $json) {
             if (isset($blocks[$index]) && $json !== '') {
-                $blocks[$index]['input'] = json_decode($json, true) ?? $json;
+                $blocks[$index]['input'] = ToolInput::decode($json);
             }
         }
 
