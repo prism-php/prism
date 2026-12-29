@@ -969,7 +969,7 @@ describe('step events', function (): void {
     });
 });
 
-it('ends with a step finish and Stop when the stream closes before message_delta', function (): void {
+it('ends with a step finish and Error, running no tool, when the stream closes before message_delta', function (): void {
     $truncated = collect(explode("\n\n", (string) file_get_contents(__DIR__.'/../../Fixtures/anthropic/stream-with-tools-1.sse')))
         ->reject(fn (string $event): bool => str_contains($event, '"type":"message_delta"') || str_contains($event, '"type":"message_stop"'))
         ->implode("\n\n");
@@ -998,8 +998,9 @@ it('ends with a step finish and Stop when the stream closes before message_delta
 
     expect($calls)->toBe(0)
         ->and($events->whereInstanceOf(ToolResultEvent::class))->toBeEmpty()
-        ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
-        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
+        ->and($events->whereInstanceOf(ErrorEvent::class)->sole()->errorType)->toBe('incomplete_stream')
+        ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
+        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
         ->and($events->last())->toBeInstanceOf(StreamEndEvent::class);
 
     Http::assertSentCount(1);
@@ -1077,7 +1078,7 @@ describe('unfinished streams', function (): void {
             ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error);
     });
 
-    it('completes the open block when the stream closes mid-block', function (): void {
+    it('completes the open block and ends with Error when the stream closes mid-block', function (): void {
         Http::fake([
             '*' => Http::response(anthropicBlockSse(...anthropicThinkingThenTextEvents()), 200, ['Content-Type' => 'text/event-stream']),
         ])->preventStrayRequests();
@@ -1088,8 +1089,58 @@ describe('unfinished streams', function (): void {
             ->asStream(), false));
 
         expect($events->map(fn (StreamEvent $event): string => class_basename($event))->values()->all())->toBe([
-            'StreamStartEvent', 'StepStartEvent', 'ThinkingStartEvent', 'ThinkingEvent', 'ThinkingCompleteEvent', 'TextStartEvent', 'TextDeltaEvent', 'TextCompleteEvent', 'StepFinishEvent', 'StreamEndEvent',
+            'StreamStartEvent', 'StepStartEvent', 'ThinkingStartEvent', 'ThinkingEvent', 'ThinkingCompleteEvent', 'TextStartEvent', 'TextDeltaEvent', 'ErrorEvent', 'TextCompleteEvent', 'StepFinishEvent', 'StreamEndEvent',
         ])
-            ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop);
+            ->and($events->whereInstanceOf(ErrorEvent::class)->sole())
+            ->errorType->toBe('incomplete_stream')
+            ->recoverable->toBeFalse()
+            ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
+            ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error);
+    });
+
+    it('ends with Error and keeps the usage when only message_stop is missing', function (): void {
+        Http::fake([
+            '*' => Http::response(anthropicBlockSse(
+                ...anthropicThinkingThenTextEvents(),
+                ...[
+                    ['type' => 'content_block_stop', 'index' => 1],
+                    ['type' => 'message_delta', 'delta' => ['stop_reason' => 'end_turn'], 'usage' => ['output_tokens' => 7]],
+                ],
+            ), 200, ['Content-Type' => 'text/event-stream']),
+        ])->preventStrayRequests();
+
+        $events = collect(iterator_to_array(Prism::text()
+            ->using(Provider::Anthropic, 'claude-sonnet-4-5')
+            ->withPrompt('What is the weather?')
+            ->asStream(), false));
+
+        expect($events->whereInstanceOf(ErrorEvent::class)->sole()->errorType)->toBe('incomplete_stream')
+            ->and($events->last()->finishReason)->toBe(FinishReason::Error)
+            ->and($events->last()->usage->promptTokens)->toBe(11)
+            ->and($events->last()->usage->completionTokens)->toBe(7);
+    });
+
+    it('ends with Error when the step after a tool call is cut off', function (): void {
+        Http::fake([
+            '*' => Http::sequence()
+                ->push((string) file_get_contents(__DIR__.'/../../Fixtures/anthropic/stream-with-tools-1.sse'), 200, ['Content-Type' => 'text/event-stream'])
+                ->push(anthropicBlockSse(...anthropicThinkingThenTextEvents()), 200, ['Content-Type' => 'text/event-stream']),
+        ])->preventStrayRequests();
+
+        $events = collect(iterator_to_array(Prism::text()
+            ->using(Provider::Anthropic, 'claude-sonnet-4-5')
+            ->withTools([
+                Tool::as('search')
+                    ->for('useful for searching current events or data')
+                    ->withStringParameter('query', 'The detailed search query')
+                    ->using(fn (string $query): string => "Search results for: {$query}"),
+            ])
+            ->withMaxSteps(3)
+            ->withPrompt('What is the weather in Detroit?')
+            ->asStream(), false));
+
+        expect($events->whereInstanceOf(StepFinishEvent::class)->pluck('finishReason')->all())->toBe([FinishReason::ToolCalls, FinishReason::Error])
+            ->and($events->whereInstanceOf(ErrorEvent::class)->sole()->errorType)->toBe('incomplete_stream')
+            ->and($events->last()->finishReason)->toBe(FinishReason::Error);
     });
 });
