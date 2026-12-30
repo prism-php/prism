@@ -203,6 +203,20 @@ it('requests the structured output without tools once the steps run out while ca
         ->and($response->structured)->toBe(['answer' => 'Sunny']);
 });
 
+it('does not run tool calls returned with the final structured output', function (): void {
+    $toolCalls = mistralStructuredToolCall()['choices'][0]['message']['tool_calls'];
+
+    Http::fake(['*' => Http::sequence()
+        ->push(mistralStructuredToolCall())
+        ->push(mistralStructuredCompletion('tool_calls', ['content' => '{"answer":"Sunny"}', 'tool_calls' => $toolCalls])),
+    ])->preventStrayRequests();
+
+    $response = mistralStructuredWithWeatherTool()->withMaxSteps(1)->asStructured();
+
+    expect($response->toolResults)->toHaveCount(1)
+        ->and($response->text)->toBe('{"answer":"Sunny"}');
+});
+
 it('discards free text after a tool call and takes the structured output from a new request without tools', function (): void {
     Http::fake(['*' => Http::sequence()
         ->push(mistralStructuredToolCall())

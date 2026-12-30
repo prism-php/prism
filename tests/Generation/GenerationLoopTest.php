@@ -56,8 +56,9 @@ class ScriptedStreamHandler implements StreamStepHandler
 {
     /**
      * @param  StepResult[]  $results
+     * @param  int[]  $startEvents
      */
-    public function __construct(protected array $results, protected int $startEventsPerStep = 1) {}
+    public function __construct(protected array $results, protected array $startEvents = []) {}
 
     /**
      * @return Generator<int, StreamEvent, mixed, StepResult>
@@ -65,8 +66,9 @@ class ScriptedStreamHandler implements StreamStepHandler
     public function step(Request $request, StepContext $context): Generator
     {
         $result = array_shift($this->results);
+        $startEvents = array_shift($this->startEvents) ?? 1;
 
-        for ($i = 0; $i < $this->startEventsPerStep; $i++) {
+        for ($i = 0; $i < $startEvents; $i++) {
             yield new StreamStartEvent(EventID::generate(), time(), 'model', 'scripted');
         }
 
@@ -190,15 +192,18 @@ it('stops at the step limit after running the tools', function (): void {
         ->and($response->toolResults)->toHaveCount(1);
 });
 
-it('gives a step that requires another one exactly one past the limit', function (): void {
+it('gives a step that requires another one exactly one past the limit', function (int $maxSteps, int $expectedSteps): void {
     $handler = new ScriptedTextHandler([
         toolStep(Continuation::ContinuePastLimit), toolStep(Continuation::ContinuePastLimit), toolStep(Continuation::ContinuePastLimit), finalStep(),
     ]);
 
-    $response = (new GenerationLoop)->text($handler, loopRequest(2));
+    $response = (new GenerationLoop)->text($handler, loopRequest($maxSteps));
 
-    expect($response->steps)->toHaveCount(3);
-});
+    expect($response->steps)->toHaveCount($expectedSteps);
+})->with([
+    'a limit of two' => [2, 3],
+    'a limit of zero still allows the first step' => [0, 2],
+]);
 
 it('adds the step events and one start and end event to a stream', function (): void {
     $handler = new ScriptedStreamHandler([toolStep(), finalStep()]);
@@ -226,12 +231,25 @@ it('adds the step events and one start and end event to a stream', function (): 
 });
 
 it('forwards one start event when a response sends it twice', function (): void {
-    $handler = new ScriptedStreamHandler([finalStep()], startEventsPerStep: 2);
+    $handler = new ScriptedStreamHandler([finalStep()], startEvents: [2]);
 
     $events = iterator_to_array((new GenerationLoop)->stream($handler, loopRequest(1)));
 
     expect(array_map(class_basename(...), $events))->toBe([
         'StreamStartEvent', 'StepStartEvent', 'TextDeltaEvent', 'StepFinishEvent', 'StreamEndEvent',
+    ]);
+});
+
+it('forwards the start event of a later step when the first step had none', function (): void {
+    $handler = new ScriptedStreamHandler([toolStep(), finalStep()], startEvents: [0, 1]);
+
+    $events = iterator_to_array((new GenerationLoop)->stream($handler, loopRequest(3)));
+
+    expect(array_map(class_basename(...), $events))->toBe([
+        'StepStartEvent', 'TextDeltaEvent', 'ToolResultEvent', 'StepFinishEvent',
+        'StreamStartEvent',
+        'StepStartEvent', 'TextDeltaEvent', 'StepFinishEvent',
+        'StreamEndEvent',
     ]);
 });
 

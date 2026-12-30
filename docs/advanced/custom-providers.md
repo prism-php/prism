@@ -179,16 +179,17 @@ public function text(TextRequest $request): TextResponse
 
 After each step, the loop runs the tools, then adds the assistant message and the tool results to the request. Don't do either in your handler, or they'll happen twice. On the next step, `$request->messages()` already includes them.
 
-Two parts of the `StepResult` control what happens next:
+Three parts of the `StepResult` control what happens next:
 
 - `executableToolCalls` are the tool calls the loop runs. `toolCalls` are only recorded on the response. Leave a tool call out of `executableToolCalls` if the provider runs it, or if the response was cut off partway through its arguments.
 - `continuation` decides whether there's another step. `Continue` takes one if the request has steps left. `ContinuePastLimit` can also take one step beyond the limit, for providers that need a separate request to produce the final answer; `$context->isPastLimit()` tells you when you're on it. `Stop`, the default, ends the generation.
+- `finishReason` must be `FinishReason::ToolCalls` when the model called a tool. That's what stops a tool forced with `withToolChoice()` from being forced again on the next step.
 
 ### Streaming
 
-In a stream handler, yield a `StreamStartEvent` when the response starts, then the events for its content, such as `TextDeltaEvent`. Return the `StepResult` when the response ends.
+In a stream handler, yield a `StreamStartEvent` when the response starts, then the events for its content, such as `TextDeltaEvent`. Yield a `ToolCallEvent` for each tool call too, because the loop doesn't. Return the `StepResult` when the response ends, with its `messageId` set to the one your events used. The loop puts that ID on the tool results.
 
-The loop yields the step start and finish events, the tool results and the final `StreamEndEvent`. It also drops the `StreamStartEvent` of every step after the first, so your handler can yield one each time.
+The loop yields the step start and finish events, the tool results and the final `StreamEndEvent`. It passes on only the first `StreamStartEvent`, so your handler can yield one on every step.
 
 ## Custom Error Handling
 

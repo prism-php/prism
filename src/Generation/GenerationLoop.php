@@ -114,13 +114,14 @@ class GenerationLoop
     {
         $usage = new Usage(0, 0);
         $number = 0;
+        $streamStarted = false;
 
         do {
             $context = new StepContext(++$number, $this->maxSteps ?? $request->maxSteps());
             $result = $takeStep($request, $context);
 
             if ($result instanceof Generator) {
-                foreach ($this->withStartEvents($result, $context) as $event) {
+                foreach ($this->withStartEvents($result, $streamStarted) as $event) {
                     yield $event;
                 }
 
@@ -184,9 +185,8 @@ class GenerationLoop
      * @param  Generator<int, StreamEvent, mixed, StepResult>  $events
      * @return Generator<int, StreamEvent>
      */
-    protected function withStartEvents(Generator $events, StepContext $context): Generator
+    protected function withStartEvents(Generator $events, bool &$streamStarted): Generator
     {
-        $streamStarted = $context->number > 1;
         $stepStarted = false;
 
         foreach ($events as $event) {
