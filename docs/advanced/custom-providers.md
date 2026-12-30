@@ -89,6 +89,9 @@ $response = Prism::text()
 
 When a model calls a tool, the provider has to run it, add the result to the conversation and send another request, until the model answers or the request reaches its `withMaxSteps()` limit. `GenerationLoop` does this for you. Your handler makes one request and maps one response, which Prism calls a step.
 
+> [!WARNING]
+> `GenerationLoop` and the classes around it are new, and tool approval will build on them. Until that ships, a minor release may change them in ways that break your handler.
+
 Implement the handler interface for each feature you support:
 
 | Feature | Interface | `step()` returns |
