@@ -39,9 +39,6 @@ class Text implements TextStepHandler
 
     public function __construct(protected PendingRequest $client) {}
 
-    /**
-     * Mistral treats withMaxSteps(0) as no limit.
-     */
     public function handle(Request $request): Response
     {
         return (new GenerationLoop(maxSteps: $request->maxSteps() ?: PHP_INT_MAX))->text($this, $request);

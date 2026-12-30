@@ -192,7 +192,7 @@ it('stops at the step limit after running the tools', function (): void {
 
 it('gives a step that requires another one exactly one past the limit', function (): void {
     $handler = new ScriptedTextHandler([
-        toolStep(Continuation::Require), toolStep(Continuation::Require), toolStep(Continuation::Require), finalStep(),
+        toolStep(Continuation::ContinuePastLimit), toolStep(Continuation::ContinuePastLimit), toolStep(Continuation::ContinuePastLimit), finalStep(),
     ]);
 
     $response = (new GenerationLoop)->text($handler, loopRequest(2));

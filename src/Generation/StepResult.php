@@ -12,21 +12,17 @@ use Prism\Prism\ValueObjects\ProviderToolCall;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\Usage;
 
-/**
- * One model response, mapped by a provider.
- */
 readonly class StepResult
 {
     /**
-     * @param  AssistantMessage  $message  Sent back to the provider as is on the next step
-     * @param  ToolCall[]  $toolCalls  Recorded on the step, not run
-     * @param  ToolCall[]  $executableToolCalls  The tool calls Prism runs; leave out those of a response that was cut off
+     * @param  ToolCall[]  $toolCalls
+     * @param  ToolCall[]  $executableToolCalls
      * @param  ProviderToolCall[]  $providerToolCalls
      * @param  array<string, mixed>  $additionalContent
      * @param  array<string, mixed>  $structured
      * @param  array<string, mixed>|null  $raw
      * @param  MessagePartWithCitations[]|null  $citations
-     * @param  array<string, mixed>  $streamEndContent  The additionalContent of the StreamEndEvent, if this is the last step
+     * @param  array<string, mixed>  $streamEndContent
      */
     public function __construct(
         public AssistantMessage $message,

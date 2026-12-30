@@ -31,20 +31,10 @@ use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\ValueObjects\Usage;
 
-/**
- * Runs the steps of a generation: runs the tools a step called, adds the
- * messages to the request, and decides whether to take another step.
- *
- * Provider differences belong in the step handlers. Nothing here should need
- * to know which provider it is running.
- */
 class GenerationLoop
 {
     use CallsTools;
 
-    /**
-     * @param  int|null  $maxSteps  Overrides the request's own limit
-     */
     public function __construct(protected ?int $maxSteps = null) {}
 
     public function text(TextStepHandler $handler, TextRequest $request): TextResponse
@@ -111,8 +101,7 @@ class GenerationLoop
     }
 
     /**
-     * Events are yielded one by one rather than with `yield from`, so their
-     * keys stay sequential for callers that use iterator_to_array().
+     * `yield from` would repeat keys, and iterator_to_array() would then drop events.
      *
      * @template TRequest of TextRequest|StructuredRequest
      *
@@ -171,7 +160,7 @@ class GenerationLoop
         return match ($result->continuation) {
             Continuation::Stop => false,
             Continuation::Continue => $context->hasStepsLeft(),
-            Continuation::Require => ! $context->isPastLimit(),
+            Continuation::ContinuePastLimit => ! $context->isPastLimit(),
         };
     }
 
@@ -192,8 +181,6 @@ class GenerationLoop
     }
 
     /**
-     * A stream has one StreamStartEvent, however many its responses send.
-     *
      * @param  Generator<int, StreamEvent, mixed, StepResult>  $events
      * @return Generator<int, StreamEvent>
      */
@@ -243,8 +230,8 @@ class GenerationLoop
      */
     protected function drain(Generator $events): void
     {
-        foreach ($events as $event) {
-            // Only a streamed generation has a listener for its events.
+        while ($events->valid()) {
+            $events->next();
         }
     }
 }

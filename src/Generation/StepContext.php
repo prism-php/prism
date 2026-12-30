@@ -16,9 +16,6 @@ readonly class StepContext
         return $this->number < $this->maxSteps;
     }
 
-    /**
-     * The extra step a handler gets by returning Continuation::Require.
-     */
     public function isPastLimit(): bool
     {
         return $this->number > max(1, $this->maxSteps);

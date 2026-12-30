@@ -67,9 +67,7 @@ class Structured implements StructuredStepHandler
         $toolCalls = $this->extractToolCalls($data);
         $customToolCalls = $this->filterCustomToolCalls($toolCalls);
 
-        // Calling the structured output tool gives the answer, so the step is
-        // the last one even when it also called custom tools.
-        $hasStructuredTool = count($customToolCalls) < count($toolCalls);
+        $hasStructuredAnswer = count($customToolCalls) < count($toolCalls);
 
         return new StepResult(
             message: new AssistantMessage(
@@ -78,7 +76,7 @@ class Structured implements StructuredStepHandler
                 additionalContent: $response->additionalContent
             ),
             finishReason: $response->finishReason,
-            continuation: $hasStructuredTool
+            continuation: $hasStructuredAnswer
                 ? Continuation::Stop
                 : $this->continuationFor($response->finishReason, $toolCalls),
             text: $response->text,
@@ -88,7 +86,7 @@ class Structured implements StructuredStepHandler
             usage: $response->usage,
             meta: $response->meta,
             additionalContent: $response->additionalContent,
-            structured: $hasStructuredTool || $customToolCalls === [] ? ($response->structured ?? []) : [],
+            structured: $hasStructuredAnswer || $customToolCalls === [] ? ($response->structured ?? []) : [],
             raw: $data,
         );
     }

@@ -39,20 +39,13 @@ class Structured implements StructuredStepHandler
 
     public function __construct(protected PendingRequest $client) {}
 
-    /**
-     * Mistral treats withMaxSteps(0) as no limit.
-     */
     public function handle(Request $request): StructuredResponse
     {
         return (new GenerationLoop(maxSteps: $request->maxSteps() ?: PHP_INT_MAX))->structured($this, $request);
     }
 
     /**
-     * Mistral does not allow response_format and tools in the same request.
-     * When tools are present, we omit response_format and let the model call
-     * tools freely. Once tool calling is done, or the steps have run out, we
-     * send a request without tools but with response_format to get the final
-     * structured JSON response.
+     * Mistral rejects response_format alongside tools, so the answer needs its own request.
      */
     #[\Override]
     public function step(Request $request, StepContext $context): StepResult
@@ -65,9 +58,6 @@ class Structured implements StructuredStepHandler
             return $this->toolCallResult($response);
         }
 
-        // If tools were sent but the model chose to stop without calling them,
-        // the response is unconstrained text (no response_format was set).
-        // Discard it and re-send without tools to get proper structured output.
         if ($useTools) {
             $response = $this->sendValidRequest($request);
         }
@@ -85,7 +75,7 @@ class Structured implements StructuredStepHandler
         return new StepResult(
             message: new AssistantMessage($text, $toolCalls),
             finishReason: FinishReason::ToolCalls,
-            continuation: Continuation::Require,
+            continuation: Continuation::ContinuePastLimit,
             text: $text,
             toolCalls: $toolCalls,
             executableToolCalls: $toolCalls,
