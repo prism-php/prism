@@ -309,8 +309,8 @@ use Prism\Prism\Enums\StreamEventType;
 
 foreach ($stream as $event) {
     match ($event->type()) {
-        StreamEventType::ThinkingDelta => echo "[Thinking] " . $event->delta,
-        StreamEventType::TextDelta => echo $event->delta,
+        StreamEventType::ThinkingDelta => print "[Thinking] " . $event->delta,
+        StreamEventType::TextDelta => print $event->delta,
         default => null,
     };
 }

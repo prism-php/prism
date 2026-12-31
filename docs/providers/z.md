@@ -130,6 +130,7 @@ $response = Prism::text()
     ->using('z', 'glm-4.6')
     ->withPrompt('What is the weather in San Francisco?')
     ->withTools([$weatherTool])
+    ->withMaxSteps(2)
     ->asText();
 ```
 
@@ -170,6 +171,7 @@ $response = Prism::text()
     ->using('z', 'glm-4.6')
     ->withPrompt('Search for information')
     ->withTools([$searchTool, $weatherTool])
+    ->withMaxSteps(2)
     ->withToolChoice(ToolChoice::Any)
     ->asText();
 
@@ -178,14 +180,16 @@ $response = Prism::text()
     ->using('z', 'glm-4.6')
     ->withPrompt('Get the weather')
     ->withTools([$searchTool, $weatherTool])
-    ->withToolChoice(ToolChoice::from('get_weather'))
+    ->withMaxSteps(2)
+    ->withToolChoice('get_weather')
     ->asText();
 
 // Let the model decide (default)
 $response = Prism::text()
     ->using('z', 'glm-4.6')
     ->withPrompt('What do you think?')
-    ->withTools([$tools])
+    ->withTools($tools)
+    ->withMaxSteps(2)
     ->withToolChoice(ToolChoice::Auto)
     ->asText();
 ```

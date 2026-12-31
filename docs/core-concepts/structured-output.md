@@ -233,6 +233,9 @@ dump($response->structured);
 > [!IMPORTANT]
 > When using tools with structured output, you must set `maxSteps` to at least 2. The AI needs multiple steps: one to call tools, and another to return the structured result.
 
+> [!WARNING]
+> DeepSeek, Groq, Ollama, Perplexity, xAI and Z don't support this. Prism leaves your tools out of the structured request, so the model answers without them and may make up the data. On those providers, call the tools with `Prism::text()` first, then pass the answer to `Prism::structured()`.
+
 ### Multiple Tools
 
 You can provide multiple tools for the AI to use:
