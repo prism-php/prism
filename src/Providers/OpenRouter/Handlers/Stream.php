@@ -8,9 +8,13 @@ use Generator;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
-use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Contracts\StreamStepHandler;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\OpenRouter\Concerns\BuildsRequestOptions;
 use Prism\Prism\Providers\OpenRouter\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenRouter\Concerns\MapsUsage;
@@ -19,9 +23,6 @@ use Prism\Prism\Providers\OpenRouter\Maps\MessageMap;
 use Prism\Prism\Providers\OpenRouter\ValueObjects\OpenRouterStreamState;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
-use Prism\Prism\Streaming\Events\StepFinishEvent;
-use Prism\Prism\Streaming\Events\StepStartEvent;
-use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\StreamStartEvent;
 use Prism\Prism\Streaming\Events\TextCompleteEvent;
@@ -33,16 +34,13 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolCall;
-use Prism\Prism\ValueObjects\Usage;
 use Psr\Http\Message\StreamInterface;
 use Throwable;
 
-class Stream
+class Stream implements StreamStepHandler
 {
     use BuildsRequestOptions;
-    use CallsTools;
     use MapsFinishReason;
     use MapsUsage;
     use ValidatesResponses;
@@ -59,24 +57,24 @@ class Stream
      */
     public function handle(Request $request): Generator
     {
-        $response = $this->sendRequest($request);
-
-        yield from $this->processStream($response, $request);
+        return (new GenerationLoop)->stream($this, $request);
     }
 
     /**
-     * @return Generator<StreamEvent>
+     * @return Generator<int, StreamEvent, mixed, StepResult>
      */
-    protected function processStream(Response $response, Request $request, int $depth = 0): Generator
+    #[\Override]
+    public function step(Request $request, StepContext $context): Generator
     {
-        if ($depth === 0) {
-            $this->state->reset();
-        }
+        $response = $this->sendRequest($request);
+
+        $this->state->resetTextState()->withMessageId(EventID::generate('msg'));
 
         $text = '';
         $toolCalls = [];
         $stepFinishReason = null;
         $usageSnapshot = null;
+        $started = false;
 
         while (! $response->getBody()->eof()) {
             $data = $this->parseNextDataLine($response->getBody());
@@ -91,10 +89,8 @@ class Stream
                 continue;
             }
 
-            if ($this->state->shouldEmitStreamStart()) {
-                $this->state
-                    ->withMessageId(EventID::generate('msg'))
-                    ->markStreamStarted();
+            if (! $started) {
+                $started = true;
 
                 yield new StreamStartEvent(
                     id: EventID::generate(),
@@ -104,20 +100,10 @@ class Stream
                 );
             }
 
-            if ($this->state->shouldEmitStepStart()) {
-                $this->state->markStepStarted();
-
-                yield new StepStartEvent(
-                    id: EventID::generate(),
-                    timestamp: time()
-                );
-            }
-
             if ($this->hasError($data)) {
                 yield $this->errorEvent($data);
 
                 $stepFinishReason = FinishReason::Error;
-                $this->state->withFinishReason(FinishReason::Error);
 
                 continue;
             }
@@ -183,33 +169,36 @@ class Stream
                 $stepFinishReason = $this->mapFinishReason($data);
 
                 yield from $this->completeOpenBlocks();
-
-                if ($stepFinishReason !== FinishReason::ToolCalls) {
-                    $this->state->withFinishReason($stepFinishReason);
-                }
             }
         }
 
         yield from $this->completeOpenBlocks();
 
-        $stepUsage = $this->recordStepUsage($usageSnapshot);
+        $finishReason = $stepFinishReason ?? FinishReason::Stop;
+        $endedInToolCalls = $finishReason === FinishReason::ToolCalls;
+        $executableToolCalls = $endedInToolCalls ? $this->mapToolCalls($toolCalls) : [];
+        $additionalContent = $this->buildAdditionalContent();
 
-        if ($stepFinishReason === FinishReason::ToolCalls) {
-            yield from $this->handleToolCalls($request, $text, $toolCalls, $depth, $stepUsage);
-
-            return;
+        foreach ($executableToolCalls as $toolCall) {
+            yield new ToolCallEvent(
+                id: EventID::generate(),
+                timestamp: time(),
+                toolCall: $toolCall,
+                messageId: $this->state->messageId()
+            );
         }
 
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
-        $this->state->markStepFinished();
-        yield new StepFinishEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            usage: $stepUsage,
-            finishReason: $this->state->finishReason(),
+        return new StepResult(
+            message: new AssistantMessage($text, $executableToolCalls, $additionalContent),
+            finishReason: $finishReason,
+            continuation: $endedInToolCalls ? Continuation::Continue : Continuation::Stop,
+            text: $text,
+            toolCalls: $executableToolCalls,
+            executableToolCalls: $executableToolCalls,
+            usage: $usageSnapshot === null ? null : $this->mapUsage($usageSnapshot),
+            messageId: $this->state->messageId(),
+            streamEndContent: $endedInToolCalls ? [] : $additionalContent,
         );
-
-        yield $this->emitStreamEndEvent();
     }
 
     /**
@@ -248,33 +237,6 @@ class Stream
             id: EventID::generate(),
             timestamp: time(),
             reasoningId: $this->state->reasoningId()
-        );
-    }
-
-    /**
-     * @param  array<string, mixed>|null  $usageSnapshot
-     */
-    protected function recordStepUsage(?array $usageSnapshot): ?Usage
-    {
-        if ($usageSnapshot === null) {
-            return null;
-        }
-
-        $stepUsage = $this->mapUsage($usageSnapshot);
-
-        $this->state->addUsage($stepUsage);
-
-        return $stepUsage;
-    }
-
-    protected function emitStreamEndEvent(): StreamEndEvent
-    {
-        return new StreamEndEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            finishReason: $this->state->finishReason() ?? FinishReason::Stop,
-            usage: $this->state->usage() ?? new Usage(0, 0),
-            additionalContent: $this->buildAdditionalContent(),
         );
     }
 
@@ -441,58 +403,6 @@ class Stream
         }
 
         return $this->mapFinishReason($data);
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>>  $toolCalls
-     * @return Generator<StreamEvent>
-     */
-    protected function handleToolCalls(
-        Request $request,
-        string $text,
-        array $toolCalls,
-        int $depth,
-        ?Usage $stepUsage = null,
-    ): Generator {
-        $mappedToolCalls = $this->mapToolCalls($toolCalls);
-
-        foreach ($mappedToolCalls as $toolCall) {
-            yield new ToolCallEvent(
-                id: EventID::generate(),
-                timestamp: time(),
-                toolCall: $toolCall,
-                messageId: $this->state->messageId()
-            );
-        }
-
-        $toolResults = [];
-        yield from $this->callToolsAndYieldEvents($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults);
-
-        $this->state->withFinishReason(FinishReason::ToolCalls);
-        $this->state->markStepFinished();
-        yield new StepFinishEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            usage: $stepUsage,
-            finishReason: FinishReason::ToolCalls,
-        );
-
-        $request->addMessage(new AssistantMessage($text, $mappedToolCalls, $this->buildAdditionalContent()));
-        $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        $this->state
-            ->resetTextState()
-            ->withMessageId(EventID::generate('msg'));
-
-        $depth++;
-
-        if ($depth < $request->maxSteps()) {
-            $nextResponse = $this->sendRequest($request);
-            yield from $this->processStream($nextResponse, $request, $depth);
-        } else {
-            yield $this->emitStreamEndEvent();
-        }
     }
 
     /**
