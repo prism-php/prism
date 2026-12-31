@@ -35,6 +35,24 @@ it('generates text with a prompt', function (): void {
         );
 });
 
+it('records its answer as a step and as the last message', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'response-1',
+        'model' => 'sonar',
+        'choices' => [['message' => ['role' => 'assistant', 'content' => 'Mild and rainy.'], 'finish_reason' => 'stop']],
+        'usage' => ['prompt_tokens' => 8, 'completion_tokens' => 4],
+    ])])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::Perplexity, 'sonar')
+        ->withPrompt("How's the weather in southern Brazil?")
+        ->asText();
+
+    expect($response->steps->pluck('text')->all())->toBe(['Mild and rainy.'])
+        ->and($response->messages)->toHaveCount(2)
+        ->and($response->messages->last()->content)->toBe('Mild and rainy.');
+});
+
 it('sends the system prompt', function (): void {
     FixtureResponse::fakeResponseSequence('chat/completions', 'perplexity/generate-text-with-a-prompt');
 
