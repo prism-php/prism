@@ -973,3 +973,35 @@ describe('chunks that carry text and a function call together', function (): voi
         Http::assertSentCount(1);
     })->with('gemini mixed function call chunk parts');
 });
+
+it('ends the stream with the thoughts of every step and the grounding of the last step only', function (array $lastGrounding): void {
+    $toolStepFinish = geminiGatingChunk([['text' => '']], 'STOP');
+    $toolStepFinish['candidates'][0]['groundingMetadata'] = ['webSearchQueries' => ['weather detroit']];
+
+    $answerFinish = geminiGatingChunk([['text' => 'It is sunny.']], 'STOP');
+    $answerFinish['candidates'][0] += $lastGrounding;
+
+    Http::fake([
+        '*' => Http::sequence()
+            ->push(geminiGatingSse(
+                geminiGatingChunk([['text' => 'I need the forecast.', 'thought' => true]]),
+                geminiGatingFunctionCallChunk(),
+                $toolStepFinish,
+            ), 200, ['Content-Type' => 'text/event-stream'])
+            ->push(geminiGatingSse(
+                geminiGatingChunk([['text' => 'The forecast is clear.', 'thought' => true]]),
+                $answerFinish,
+            ), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    $streamEnd = geminiGatingStream($calls)->whereInstanceOf(StreamEndEvent::class)->sole();
+
+    expect($streamEnd->additionalContent)->toEqual([
+        ...isset($lastGrounding['groundingMetadata']) ? ['grounding_metadata' => $lastGrounding['groundingMetadata']] : [],
+        'thoughtSummaries' => ['I need the forecast.', 'The forecast is clear.'],
+    ]);
+})->with([
+    'last step grounded' => [['groundingMetadata' => ['webSearchQueries' => ['detroit forecast']]]],
+    'last step not grounded' => [[]],
+]);

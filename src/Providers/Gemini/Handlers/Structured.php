@@ -7,11 +7,14 @@ namespace Prism\Prism\Providers\Gemini\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
-use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Concerns\HandlesStructuredJson;
-use Prism\Prism\Concerns\ManagesStructuredSteps;
+use Prism\Prism\Contracts\StructuredStepHandler;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\Gemini\Concerns\MapsUsage;
 use Prism\Prism\Providers\Gemini\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Gemini\Maps\CitationMapper;
@@ -23,50 +26,60 @@ use Prism\Prism\Providers\Gemini\Maps\ToolConfigMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
-use Prism\Prism\Structured\ResponseBuilder;
-use Prism\Prism\Structured\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ProviderTool;
-use Prism\Prism\ValueObjects\ToolResult;
 
-class Structured
+class Structured implements StructuredStepHandler
 {
-    use CallsTools;
     use HandlesStructuredJson;
-    use ManagesStructuredSteps;
     use MapsUsage;
     use ValidatesResponse;
 
-    protected ResponseBuilder $responseBuilder;
-
-    public function __construct(protected PendingRequest $client)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client) {}
 
     public function handle(Request $request): StructuredResponse
+    {
+        return (new GenerationLoop)->structured($this, $request);
+    }
+
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
         $data = $this->sendRequest($request);
 
         $this->validateResponse($data);
 
         $isToolCall = $this->hasToolCalls($data);
-
-        $responseMessage = new AssistantMessage(
-            $this->extractTextContent($data),
-            $isToolCall ? ToolCallMap::map(data_get($data, 'candidates.0.content.parts', [])) : [],
-        );
-
-        $request->addMessage($responseMessage);
-
         $finishReason = FinishReasonMap::fromResponse($data, $isToolCall);
+        $endedInToolCalls = $finishReason === FinishReason::ToolCalls;
+        $text = $this->extractTextContent($data);
+        $toolCalls = $isToolCall ? ToolCallMap::map(data_get($data, 'candidates.0.content.parts', [])) : [];
+        $completedToolCalls = $endedInToolCalls ? $toolCalls : [];
+        $thoughtSummaries = $this->extractThoughtSummaries($data);
 
-        return match ($finishReason) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
-            default => $this->handleStop($data, $request, $finishReason),
-        };
+        return new StepResult(
+            message: new AssistantMessage($text, $toolCalls),
+            finishReason: $finishReason,
+            continuation: $endedInToolCalls ? Continuation::Continue : Continuation::Stop,
+            text: $text,
+            toolCalls: $completedToolCalls,
+            executableToolCalls: $completedToolCalls,
+            usage: $this->mapUsage($data),
+            meta: new Meta(
+                id: data_get($data, 'id', ''),
+                model: data_get($data, 'modelVersion', ''),
+            ),
+            additionalContent: Arr::whereNotNull([
+                'thoughtSummaries' => $thoughtSummaries !== [] ? $thoughtSummaries : null,
+                'citations' => CitationMapper::mapFromGemini(data_get($data, 'candidates.0', [])) ?: null,
+                'searchEntryPoint' => data_get($data, 'candidates.0.groundingMetadata.searchEntryPoint'),
+                'searchQueries' => data_get($data, 'candidates.0.groundingMetadata.webSearchQueries'),
+                'urlMetadata' => data_get($data, 'candidates.0.urlContextMetadata.urlMetadata'),
+            ]),
+            structured: $endedInToolCalls ? [] : $this->extractStructuredData(data_get($data, 'candidates.0.content.parts.0.text') ?? ''),
+            raw: $data,
+        );
     }
 
     /**
@@ -189,74 +202,6 @@ class Structured
                 );
             }
         }
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleStop(array $data, Request $request, FinishReason $finishReason): StructuredResponse
-    {
-        $this->addStep($data, $request, $finishReason);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleToolCalls(array $data, Request $request): StructuredResponse
-    {
-        $toolResults = $this->callTools(
-            $request->tools(),
-            ToolCallMap::map(data_get($data, 'candidates.0.content.parts', []))
-        );
-
-        $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        $this->addStep($data, $request, FinishReason::ToolCalls, $toolResults);
-
-        if ($this->shouldContinue($request)) {
-            return $this->handle($request);
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @param  ToolResult[]  $toolResults
-     */
-    protected function addStep(array $data, Request $request, FinishReason $finishReason, array $toolResults = []): void
-    {
-        $isStructuredStep = $finishReason !== FinishReason::ToolCalls;
-        $thoughtSummaries = $this->extractThoughtSummaries($data);
-        $textContent = $this->extractTextContent($data);
-
-        $this->responseBuilder->addStep(
-            new Step(
-                text: $textContent,
-                finishReason: $finishReason,
-                usage: $this->mapUsage($data),
-                meta: new Meta(
-                    id: data_get($data, 'id', ''),
-                    model: data_get($data, 'modelVersion', ''),
-                ),
-                messages: $request->messages(),
-                systemPrompts: $request->systemPrompts(),
-                additionalContent: Arr::whereNotNull([
-                    'thoughtSummaries' => $thoughtSummaries !== [] ? $thoughtSummaries : null,
-                    'citations' => CitationMapper::mapFromGemini(data_get($data, 'candidates.0', [])) ?: null,
-                    'searchEntryPoint' => data_get($data, 'candidates.0.groundingMetadata.searchEntryPoint'),
-                    'searchQueries' => data_get($data, 'candidates.0.groundingMetadata.webSearchQueries'),
-                    'urlMetadata' => data_get($data, 'candidates.0.urlContextMetadata.urlMetadata'),
-                ]),
-                structured: $isStructuredStep ? $this->extractStructuredData(data_get($data, 'candidates.0.content.parts.0.text') ?? '') : [],
-                toolCalls: $finishReason === FinishReason::ToolCalls ? ToolCallMap::map(data_get($data, 'candidates.0.content.parts', [])) : [],
-                toolResults: $toolResults,
-                raw: $data,
-            )
-        );
     }
 
     /**
