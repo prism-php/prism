@@ -2,11 +2,16 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Concurrency;
+use Laravel\SerializableClosure\SerializableClosure;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
+use Tests\Fixtures\FixtureResponse;
 
 class TestToolCaller
 {
@@ -14,6 +19,39 @@ class TestToolCaller
         callToolsAndYieldEvents as public;
         groupToolCallsByConcurrency as public;
     }
+}
+
+class OverridingTestToolCaller extends TestToolCaller
+{
+    protected static function executeToolCall(array $tools, ToolCall $toolCall, string $messageId): array
+    {
+        return [
+            'toolResult' => new ToolResult($toolCall->id, $toolCall->name, [], 'from the subclass'),
+            'events' => [],
+        ];
+    }
+}
+
+class ConcurrentTestTool
+{
+    public static function run(mixed ...$arguments): string
+    {
+        return 'ran';
+    }
+}
+
+/**
+ * @param  string[]  $payloads
+ */
+function serializeConcurrentTasks(array &$payloads = []): void
+{
+    Concurrency::shouldReceive('run')->andReturnUsing(function (array $tasks) use (&$payloads): array {
+        return array_map(function (Closure $task) use (&$payloads): mixed {
+            $payloads[] = $payload = serialize(new SerializableClosure($task));
+
+            return unserialize($payload)();
+        }, $tasks);
+    });
 }
 
 beforeEach(function (): void {
@@ -271,4 +309,90 @@ it('groups tools correctly by concurrency status', function (): void {
     expect($grouped['sequential'])->toHaveCount(1);
     expect($grouped['concurrent'][0]->name)->toBe('concurrent');
     expect($grouped['sequential'][1]->name)->toBe('sequential');
+});
+
+it('runs serialized concurrent tools without including the provider client', function (string $provider, string $path, string $fixture, bool $stream): void {
+    config()->set("prism.providers.{$provider}.api_key", 'fake-provider-key');
+    FixtureResponse::fakeResponseSequence($path, $fixture);
+
+    $payloads = [];
+    serializeConcurrentTasks($payloads);
+
+    $tools = array_map(
+        fn (string $name): Tool => (new Tool)
+            ->as($name)
+            ->for('A concurrent tool')
+            ->using(ConcurrentTestTool::run(...))
+            ->concurrent(),
+        ['weather', 'search'],
+    );
+
+    $request = Prism::text()
+        ->using($provider, 'test-model')
+        ->withTools($tools)
+        ->withMaxSteps(1)
+        ->withPrompt('What is the weather?');
+
+    $toolResults = $stream
+        ? collect(iterator_to_array($request->asStream(), false))->whereInstanceOf(ToolResultEvent::class)->pluck('toolResult')
+        : collect($request->asText()->steps[0]->toolResults);
+
+    expect($toolResults->map(fn (ToolResult $toolResult): mixed => $toolResult->result)->unique()->all())->toBe(['ran'])
+        ->and($payloads)->not->toBeEmpty()
+        ->and(implode('', $payloads))
+        ->not->toContain('fake-provider-key')
+        ->not->toContain('PendingRequest');
+})->with([
+    'openai text' => ['openai', 'v1/responses', 'openai/generate-text-with-required-tool-call', false],
+    'openai stream' => ['openai', 'v1/responses', 'openai/stream-with-tools-responses', true],
+    'groq text' => ['groq', 'chat/completions', 'groq/generate-text-with-required-tool-call', false],
+    'groq stream' => ['groq', 'chat/completions', 'groq/stream-with-tools', true],
+]);
+
+it('runs a concurrent tool alongside a sequential tool that cannot be serialized', function (): void {
+    serializeConcurrentTasks();
+
+    $concurrentTool = (new Tool)
+        ->as('concurrent')
+        ->for('A concurrent tool')
+        ->using(ConcurrentTestTool::run(...))
+        ->concurrent();
+
+    $sequentialTool = (new Tool)
+        ->as('sequential')
+        ->for('A sequential tool')
+        ->using(fn (): string => 'ran in order')
+        ->failed(fn (): string => 'failed');
+
+    $toolResults = [];
+
+    iterator_to_array($this->caller->callToolsAndYieldEvents(
+        [$concurrentTool, $sequentialTool],
+        [new ToolCall('call1', 'concurrent', []), new ToolCall('call2', 'sequential', [])],
+        'msg123',
+        $toolResults
+    ), false);
+
+    expect(array_column($toolResults, 'result'))->toBe(['ran', 'ran in order']);
+});
+
+it('runs a concurrent tool through a subclass that overrides how tools execute', function (): void {
+    serializeConcurrentTasks();
+
+    $tool = (new Tool)
+        ->as('concurrent')
+        ->for('A concurrent tool')
+        ->using(ConcurrentTestTool::run(...))
+        ->concurrent();
+
+    $toolResults = [];
+
+    iterator_to_array((new OverridingTestToolCaller)->callToolsAndYieldEvents(
+        [$tool],
+        [new ToolCall('call1', 'concurrent', [])],
+        'msg123',
+        $toolResults
+    ), false);
+
+    expect($toolResults[0]->result)->toBe('from the subclass');
 });
