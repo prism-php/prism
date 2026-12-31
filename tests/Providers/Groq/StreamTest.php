@@ -1009,3 +1009,31 @@ describe('chunks that carry text and a tool call together', function (): void {
         Http::assertSentCount(1);
     })->with('groq mixed tool chunk deltas');
 });
+
+it('reports no usage for a later step that sends none', function (): void {
+    Http::fake([
+        '*' => Http::sequence()
+            ->push(groqGatingSse(groqGatingToolChunk(), groqGatingFinishChunk('tool_calls')), 200, ['Content-Type' => 'text/event-stream'])
+            ->push(groqGatingSse(groqGatingDeltaChunk(['content' => 'Sunny.'], 'stop')), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    $events = groqGatingStream($calls);
+    $stepUsages = $events->whereInstanceOf(StepFinishEvent::class)->map(fn (StepFinishEvent $event): ?array => $event->usage instanceof \Prism\Prism\ValueObjects\Usage ? [$event->usage->promptTokens, $event->usage->completionTokens] : null)->values()->all();
+    $total = $events->whereInstanceOf(StreamEndEvent::class)->sole()->usage;
+
+    expect($stepUsages)->toBe([[10, 5], null])
+        ->and([$total->promptTokens, $total->completionTokens])->toBe([10, 5]);
+});
+
+it('sends one request when the stream reports tool calls but has none', function (): void {
+    Http::fake([
+        '*' => Http::response(groqGatingSse(groqGatingDeltaChunk(['content' => 'Sunny.'], 'tool_calls')), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    $events = groqGatingStream($calls);
+
+    Http::assertSentCount(1);
+    expect($events->whereInstanceOf(TextDeltaEvent::class)->map->delta->implode(''))->toBe('Sunny.');
+});

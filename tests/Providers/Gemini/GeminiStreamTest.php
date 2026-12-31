@@ -9,6 +9,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -1005,3 +1006,52 @@ it('ends the stream with the thoughts of every step and the grounding of the las
     'last step grounded' => [['groundingMetadata' => ['webSearchQueries' => ['detroit forecast']]]],
     'last step not grounded' => [[]],
 ]);
+
+it('does not sign a later function call with the signature of an earlier step', function (): void {
+    $signedCall = ['functionCall' => ['name' => 'get_weather', 'args' => ['city' => 'Detroit']], 'thoughtSignature' => 'signature-step-1'];
+
+    Http::fake([
+        '*' => Http::sequence()
+            ->push(geminiGatingSse(geminiGatingChunk([$signedCall], 'STOP')), 200, ['Content-Type' => 'text/event-stream'])
+            ->push(geminiGatingSse(geminiGatingFunctionCallChunk('STOP')), 200, ['Content-Type' => 'text/event-stream'])
+            ->push(geminiGatingSse(geminiGatingChunk([['text' => 'Sunny in Detroit.']], 'STOP')), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    geminiGatingStream($calls);
+
+    Http::assertSentCount(3);
+
+    $modelParts = collect(Http::recorded()[2][0]->data()['contents'])->where('role', 'model')->pluck('parts.0')->values();
+
+    expect($modelParts)->toHaveCount(2)
+        ->and($modelParts[0]['thoughtSignature'])->toBe('signature-step-1')
+        ->and($modelParts[1])->not->toHaveKey('thoughtSignature');
+});
+
+it('reports no usage for a later step that sends none', function (): void {
+    Http::fake([
+        '*' => Http::sequence()
+            ->push(geminiGatingSse(geminiUsageFunctionCallChunk('STOP', ['promptTokenCount' => 50, 'candidatesTokenCount' => 6, 'totalTokenCount' => 56])), 200, ['Content-Type' => 'text/event-stream'])
+            ->push(geminiGatingSse(geminiUsageChunk([['text' => 'Sunny in Detroit.']], 'STOP')), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    $events = geminiGatingStream($calls);
+    $stepUsages = $events->whereInstanceOf(StepFinishEvent::class)->map(fn (StepFinishEvent $event): ?array => $event->usage instanceof \Prism\Prism\ValueObjects\Usage ? [$event->usage->promptTokens, $event->usage->completionTokens] : null)->values()->all();
+    $total = $events->whereInstanceOf(StreamEndEvent::class)->sole()->usage;
+
+    expect($stepUsages)->toBe([[50, 6], null])
+        ->and([$total->promptTokens, $total->completionTokens])->toBe([50, 6]);
+});
+
+it('refuses a step limit below one before sending a stream request', function (): void {
+    Http::fake(['*' => Http::response('')])->preventStrayRequests();
+
+    expect(function (): void {
+        $calls = 0;
+        geminiGatingStream($calls, maxSteps: 0);
+    })->toThrow(PrismException::class, 'Maximum tool call chain depth exceeded');
+
+    Http::assertNothingSent();
+});

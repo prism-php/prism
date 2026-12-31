@@ -8,6 +8,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
@@ -912,4 +913,31 @@ describe('chunks that carry text and a tool call together', function (): void {
 
         Http::assertSentCount(1);
     })->with('ollama mixed tool chunk messages');
+});
+
+it('reports no usage for a later step that sends none', function (): void {
+    Http::fake([
+        '*' => Http::sequence()
+            ->push(ollamaGatingStreamBody(ollamaGatingToolChunk(), ollamaGatingDoneChunk('stop')))
+            ->push(ollamaGatingStreamBody([...ollamaMessageChunk(['content' => 'Sunny.']), 'done' => true, 'done_reason' => 'stop'])),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    $events = ollamaGatingStream($calls);
+    $stepUsages = $events->whereInstanceOf(StepFinishEvent::class)->map(fn (StepFinishEvent $event): ?array => $event->usage instanceof \Prism\Prism\ValueObjects\Usage ? [$event->usage->promptTokens, $event->usage->completionTokens] : null)->values()->all();
+    $total = $events->whereInstanceOf(StreamEndEvent::class)->sole()->usage;
+
+    expect($stepUsages)->toBe([[10, 5], null])
+        ->and([$total->promptTokens, $total->completionTokens])->toBe([10, 5]);
+});
+
+it('refuses a step limit below one before sending a stream request', function (): void {
+    Http::fake(['*' => Http::response('')])->preventStrayRequests();
+
+    expect(function (): void {
+        $calls = 0;
+        ollamaGatingStream($calls, maxSteps: 0);
+    })->toThrow(PrismException::class, 'Maximum tool call chain depth exceeded');
+
+    Http::assertNothingSent();
 });

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Enums\ToolChoice;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
@@ -416,4 +417,19 @@ describe('usage normalization', function (): void {
             ['prompt_tokens' => 10, 'completion_tokens' => 42, 'cache_write_input_tokens' => null, 'cache_read_input_tokens' => null, 'thought_tokens' => null],
         ],
     ]);
+});
+
+it('throws when the answer reports tool calls but has none', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'answer-1',
+        'model' => 'grok-4',
+        'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 2],
+        'choices' => [['message' => ['role' => 'assistant', 'content' => ''], 'finish_reason' => 'tool_calls']],
+    ])])->preventStrayRequests();
+
+    expect(fn () => Prism::text()
+        ->using(Provider::XAI, 'grok-4')
+        ->withPrompt('What is the weather?')
+        ->asText()
+    )->toThrow(PrismException::class, 'finish reason is tool_calls but no tool calls found');
 });

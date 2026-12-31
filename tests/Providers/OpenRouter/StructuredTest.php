@@ -294,3 +294,22 @@ it('normalizes cached input and reasoning in structured usage', function (): voi
         ->and($response->usage->completionTokens)->toBe(60)
         ->and($response->usage->thoughtTokens)->toBe(40);
 });
+
+it('sends one request when the answer reports tool calls but has none', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'answer-1',
+        'model' => 'openai/gpt-4o',
+        'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 2],
+        'choices' => [['message' => ['role' => 'assistant', 'content' => '{"forecast":"Sunny."}'], 'finish_reason' => 'tool_calls']],
+    ])])->preventStrayRequests();
+
+    $response = Prism::structured()
+        ->withSchema(new ObjectSchema('weather', 'The weather', [new StringSchema('forecast', 'The forecast')], ['forecast']))
+        ->using(Provider::OpenRouter, 'openai/gpt-4o')
+        ->withMaxSteps(3)
+        ->withPrompt('What is the weather?')
+        ->asStructured();
+
+    Http::assertSentCount(1);
+    expect($response->text)->toBe('{"forecast":"Sunny."}');
+});

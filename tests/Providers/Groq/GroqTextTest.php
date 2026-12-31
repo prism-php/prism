@@ -461,3 +461,21 @@ describe('Usage', function (): void {
             ->and($response->usage->cacheReadInputTokens)->toBeNull();
     });
 });
+
+it('sends one request when the answer reports tool calls but has none', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'answer-1',
+        'model' => 'llama-3.3-70b-versatile',
+        'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 2],
+        'choices' => [['message' => ['role' => 'assistant', 'content' => 'Sunny.'], 'finish_reason' => 'tool_calls']],
+    ])])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::Groq, 'llama-3.3-70b-versatile')
+        ->withMaxSteps(3)
+        ->withPrompt('What is the weather?')
+        ->asText();
+
+    Http::assertSentCount(1);
+    expect($response->text)->toBe('Sunny.');
+});

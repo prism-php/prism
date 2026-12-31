@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Enums\ToolChoice;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
@@ -811,4 +812,15 @@ describe('deltas that are exactly "0"', function (): void {
             ->and($events->whereInstanceOf(ToolCallEvent::class)->sole()->toolCall->arguments())->toBe(['city' => 'Area 50'])
             ->and($calls)->toBe(1);
     });
+});
+
+it('refuses a step limit below one before sending a stream request', function (): void {
+    Http::fake(['*' => Http::response('')])->preventStrayRequests();
+
+    expect(function (): void {
+        $calls = 0;
+        zGatingStream($calls, maxSteps: 0);
+    })->toThrow(PrismException::class, 'Maximum tool call chain depth exceeded');
+
+    Http::assertNothingSent();
 });

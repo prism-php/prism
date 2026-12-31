@@ -10,6 +10,7 @@ use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Enums\ToolChoice;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
@@ -350,4 +351,19 @@ describe('Image support with Z', function (): void {
             ->asText();
 
     })->throws(PrismRateLimitedException::class);
+});
+
+it('throws when the answer reports tool calls but has none', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'answer-1',
+        'model' => 'glm-4.6',
+        'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 2],
+        'choices' => [['message' => ['role' => 'assistant', 'content' => ''], 'finish_reason' => 'tool_calls']],
+    ])])->preventStrayRequests();
+
+    expect(fn () => Prism::text()
+        ->using(Provider::Z, 'glm-4.6')
+        ->withPrompt('What is the weather?')
+        ->asText()
+    )->toThrow(PrismException::class, 'finish reason is tool_calls but no tool calls found');
 });
