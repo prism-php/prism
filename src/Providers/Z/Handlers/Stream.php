@@ -154,7 +154,7 @@ class Stream implements StreamStepHandler
         return new StepResult(
             message: new AssistantMessage($text, $executableToolCalls),
             finishReason: $finishReason,
-            continuation: $finishReason === FinishReason::ToolCalls ? Continuation::Continue : Continuation::Stop,
+            continuation: $executableToolCalls === [] ? Continuation::Stop : Continuation::Continue,
             text: $text,
             toolCalls: $executableToolCalls,
             executableToolCalls: $executableToolCalls,

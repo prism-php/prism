@@ -372,9 +372,7 @@ class StreamState
     {
         $this->messageId = '';
         $this->reasoningId = '';
-        // Note: streamStarted is intentionally NOT reset here.
-        // Fresh state is created per-call via constructor; reset() is only called
-        // between tool-call turns where we need to preserve streamStarted = true.
+        // streamStarted is kept: reset() runs between the steps of one stream, which starts only once.
         $this->textStarted = false;
         $this->thinkingStarted = false;
         $this->currentText = '';

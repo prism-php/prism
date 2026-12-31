@@ -184,7 +184,7 @@ class Stream implements StreamStepHandler
                 $reasoningContent !== '' ? ['reasoning_content' => $reasoningContent] : []
             ),
             finishReason: $finishReason,
-            continuation: $endedInToolCalls ? Continuation::Continue : Continuation::Stop,
+            continuation: $executableToolCalls === [] ? Continuation::Stop : Continuation::Continue,
             text: $text,
             toolCalls: $executableToolCalls,
             executableToolCalls: $executableToolCalls,

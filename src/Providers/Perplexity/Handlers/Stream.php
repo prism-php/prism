@@ -72,12 +72,13 @@ class Stream implements StreamStepHandler
     {
         $response = $this->sendRequest($this->client, $request, true);
 
-        $this->state->reset();
+        $this->state->reset()->withMessageId(EventID::generate());
         $text = '';
         $finishReason = null;
         $stepUsage = null;
         $citationUrls = [];
         $searchResults = [];
+        $started = false;
 
         while (! $response->getBody()->eof()) {
             $data = $this->parseNextDataLine($response->getBody());
@@ -86,8 +87,8 @@ class Stream implements StreamStepHandler
                 continue;
             }
 
-            if ($this->state->shouldEmitStreamStart()) {
-                $this->state->withMessageId(EventID::generate())->markStreamStarted();
+            if (! $started) {
+                $started = true;
 
                 yield new StreamStartEvent(
                     id: EventID::generate(),

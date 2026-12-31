@@ -191,7 +191,7 @@ class Stream implements StreamStepHandler
         return new StepResult(
             message: new AssistantMessage($text, $executableToolCalls, $additionalContent),
             finishReason: $finishReason,
-            continuation: $endedInToolCalls ? Continuation::Continue : Continuation::Stop,
+            continuation: $executableToolCalls === [] ? Continuation::Stop : Continuation::Continue,
             text: $text,
             toolCalls: $executableToolCalls,
             executableToolCalls: $executableToolCalls,

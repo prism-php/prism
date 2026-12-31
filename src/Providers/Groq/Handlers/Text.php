@@ -49,15 +49,15 @@ class Text implements TextStepHandler
         $finishReason = FinishReasonMap::map(data_get($data, 'choices.0.finish_reason', ''));
         $text = data_get($data, 'choices.0.message.content') ?? '';
         $toolCalls = $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', []) ?? []);
-        $endedInToolCalls = $finishReason === FinishReason::ToolCalls;
+        $executableToolCalls = $finishReason === FinishReason::ToolCalls ? $toolCalls : [];
 
         return new StepResult(
-            message: new AssistantMessage($text, $endedInToolCalls ? $toolCalls : []),
+            message: new AssistantMessage($text, $executableToolCalls),
             finishReason: $finishReason,
-            continuation: $endedInToolCalls ? Continuation::Continue : Continuation::Stop,
+            continuation: $executableToolCalls === [] ? Continuation::Stop : Continuation::Continue,
             text: $text,
             toolCalls: $toolCalls,
-            executableToolCalls: $endedInToolCalls ? $toolCalls : [],
+            executableToolCalls: $executableToolCalls,
             usage: $this->mapUsage(data_get($data, 'usage') ?? []),
             meta: new Meta(
                 id: data_get($data, 'id'),
