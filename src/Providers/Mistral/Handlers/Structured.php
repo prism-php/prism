@@ -27,6 +27,7 @@ use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\Usage;
 
 class Structured implements StructuredStepHandler
 {
@@ -57,7 +58,7 @@ class Structured implements StructuredStepHandler
         }
 
         if ($useTools) {
-            $response = $this->sendValidRequest($request);
+            return $this->structuredResult($this->sendValidRequest($request), $this->mapUsage($response->json()));
         }
 
         return $this->structuredResult($response);
@@ -84,7 +85,7 @@ class Structured implements StructuredStepHandler
         );
     }
 
-    protected function structuredResult(ClientResponse $response): StepResult
+    protected function structuredResult(ClientResponse $response, Usage $discardedUsage = new Usage(0, 0)): StepResult
     {
         $data = $response->json();
         $message = data_get($data, 'choices.0.message', []);
@@ -94,7 +95,7 @@ class Structured implements StructuredStepHandler
             message: new AssistantMessage($text),
             finishReason: $this->mapFinishReason($data),
             text: $text,
-            usage: $this->mapUsage($data),
+            usage: $discardedUsage->plus($this->mapUsage($data)),
             meta: $this->mapMeta($response),
             additionalContent: $this->extractThinking($message),
             raw: $data,

@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
 use Prism\Prism\Contracts\StructuredStepHandler;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Generation\GenerationLoop;
 use Prism\Prism\Generation\StepContext;
 use Prism\Prism\Generation\StepResult;
@@ -28,6 +29,10 @@ class Structured implements StructuredStepHandler
 
     public function handle(Request $request): StructuredResponse
     {
+        if ($request->tools() !== []) {
+            throw PrismException::unsupportedProviderAction('structured output with tools', 'Z');
+        }
+
         return (new GenerationLoop)->structured($this, $request);
     }
 

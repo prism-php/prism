@@ -6,7 +6,9 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Contracts\StructuredStepHandler;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Generation\Continuation;
 use Prism\Prism\Generation\GenerationLoop;
 use Prism\Prism\Generation\StepContext;
 use Prism\Prism\Generation\StepResult;
@@ -14,6 +16,9 @@ use Prism\Prism\Providers\DeepSeek\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\DeepSeek\Concerns\MapsUsage;
 use Prism\Prism\Providers\DeepSeek\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\DeepSeek\Maps\MessageMap;
+use Prism\Prism\Providers\DeepSeek\Maps\ToolCallMap;
+use Prism\Prism\Providers\DeepSeek\Maps\ToolChoiceMap;
+use Prism\Prism\Providers\DeepSeek\Maps\ToolMap;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -36,7 +41,9 @@ class Structured implements StructuredStepHandler
     #[\Override]
     public function step(Request $request, StepContext $context): StepResult
     {
-        $request = $this->appendMessageForJsonMode($request);
+        if ($context->number === 1) {
+            $request = $this->appendMessageForJsonMode($request);
+        }
 
         $data = $this->sendRequest($request);
 
@@ -44,15 +51,25 @@ class Structured implements StructuredStepHandler
 
         $text = data_get($data, 'choices.0.message.content') ?? '';
 
+        $finishReason = $this->mapFinishReason($data);
+        $toolCalls = ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls') ?? []);
+        $executableToolCalls = $finishReason === FinishReason::ToolCalls ? $toolCalls : [];
+        $reasoningContent = data_get($data, 'choices.0.message.reasoning_content');
+        $additionalContent = $reasoningContent ? ['reasoning_content' => $reasoningContent] : [];
+
         return new StepResult(
-            message: new AssistantMessage($text),
-            finishReason: $this->mapFinishReason($data),
+            message: new AssistantMessage($text, $executableToolCalls, $additionalContent),
+            finishReason: $finishReason,
+            continuation: $executableToolCalls === [] ? Continuation::Stop : Continuation::Continue,
             text: $text,
+            toolCalls: $toolCalls,
+            executableToolCalls: $executableToolCalls,
             usage: $this->mapUsage((array) data_get($data, 'usage', [])),
             meta: new Meta(
                 id: data_get($data, 'id'),
                 model: data_get($data, 'model'),
             ),
+            additionalContent: $additionalContent,
             raw: $data,
         );
     }
@@ -77,6 +94,8 @@ class Structured implements StructuredStepHandler
                     'temperature' => $request->temperature(),
                     'top_p' => $request->topP(),
                     'response_format' => ['type' => 'json_object'],
+                    'tools' => ToolMap::map($request->tools()) ?: null,
+                    'tool_choice' => $request->tools() === [] ? null : ToolChoiceMap::map($request->toolChoice()),
                 ])
             )
         );

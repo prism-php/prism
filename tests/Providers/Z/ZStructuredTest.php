@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Providers\Z;
 
+use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\BooleanSchema;
 use Prism\Prism\Schema\EnumSchema;
 use Prism\Prism\Schema\ObjectSchema;
@@ -83,4 +86,18 @@ it('Z provider handles structured request', function (): void {
         ->and($response->usage->thoughtTokens)->toBeNull()
         ->and($response->meta->id)->toBe('chatcmpl-123')
         ->and($response->meta->model)->toBe('z-model');
+});
+
+it('refuses tools for structured output before sending a request', function (): void {
+    Http::fake()->preventStrayRequests();
+
+    expect(fn () => Prism::structured()
+        ->using(Provider::Z, 'glm-4.6')
+        ->withSchema(new ObjectSchema('weather', 'Weather', [new StringSchema('answer', 'The answer')], ['answer']))
+        ->withTools([Tool::as('weather')->for('Look up the weather')->using(fn (): string => 'Sunny')])
+        ->withPrompt('What is the weather?')
+        ->asStructured()
+    )->toThrow(PrismException::class, 'Structured output with tools is not supported by Z');
+
+    Http::assertNothingSent();
 });

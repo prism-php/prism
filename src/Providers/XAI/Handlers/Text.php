@@ -15,6 +15,7 @@ use Prism\Prism\Generation\GenerationLoop;
 use Prism\Prism\Generation\StepContext;
 use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\XAI\Concerns\MapsFinishReason;
+use Prism\Prism\Providers\XAI\Concerns\MapsToolCalls;
 use Prism\Prism\Providers\XAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\XAI\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\XAI\Maps\MessageMap;
@@ -24,11 +25,11 @@ use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Meta;
-use Prism\Prism\ValueObjects\ToolCall;
 
 class Text implements TextStepHandler
 {
     use MapsFinishReason;
+    use MapsToolCalls;
     use MapsUsage;
     use ValidatesResponses;
 
@@ -102,18 +103,5 @@ class Text implements TextStepHandler
         if (data_get($message, 'refusal') !== null) {
             throw new PrismException(sprintf('XAI Refusal: %s', $message['refusal']));
         }
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>>  $toolCalls
-     * @return array<int, ToolCall>
-     */
-    protected function mapToolCalls(array $toolCalls): array
-    {
-        return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
-            name: data_get($toolCall, 'function.name'),
-            arguments: data_get($toolCall, 'function.arguments'),
-        ), $toolCalls);
     }
 }

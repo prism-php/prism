@@ -12,20 +12,20 @@ use Prism\Prism\Generation\GenerationLoop;
 use Prism\Prism\Generation\StepContext;
 use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\Ollama\Concerns\MapsFinishReason;
+use Prism\Prism\Providers\Ollama\Concerns\MapsToolCalls;
 use Prism\Prism\Providers\Ollama\Concerns\MapsUsage;
 use Prism\Prism\Providers\Ollama\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Ollama\Maps\MessageMap;
 use Prism\Prism\Providers\Ollama\Maps\ToolMap;
-use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Meta;
-use Prism\Prism\ValueObjects\ToolCall;
 
 class Text implements TextStepHandler
 {
     use MapsFinishReason;
+    use MapsToolCalls;
     use MapsUsage;
     use ValidatesResponse;
 
@@ -92,18 +92,5 @@ class Text implements TextStepHandler
             ]);
 
         return $response->json();
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>>  $toolCalls
-     * @return array<int, ToolCall>
-     */
-    protected function mapToolCalls(array $toolCalls): array
-    {
-        return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id') ?: EventID::generate('ol'),
-            name: data_get($toolCall, 'function.name'),
-            arguments: data_get($toolCall, 'function.arguments'),
-        ), $toolCalls);
     }
 }

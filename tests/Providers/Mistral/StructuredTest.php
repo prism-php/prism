@@ -230,6 +230,8 @@ it('discards free text after a tool call and takes the structured output from a 
         ->and($requests[1])->toHaveKey('tools')->not->toHaveKey('response_format')
         ->and($requests[2])->toHaveKey('response_format')->not->toHaveKey('tools')
         ->and(json_encode($requests[2]['messages']))->not->toContain('It looks sunny in Detroit.')
+        ->and($response->usage->promptTokens)->toBe(30)
+        ->and($response->usage->completionTokens)->toBe(15)
         ->and($response->text)->toBe('{"answer":"Sunny"}')
         ->and($response->structured)->toBe(['answer' => 'Sunny']);
 });

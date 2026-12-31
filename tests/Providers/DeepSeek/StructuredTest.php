@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\BooleanSchema;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Structured\PendingRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Tests\Fixtures\FixtureResponse;
 
@@ -106,4 +109,80 @@ it('keeps a max_tokens set through provider options when withMaxTokens is not us
         ->asStructured();
 
     Http::assertSent(fn (Request $request): bool => $request->data()['max_tokens'] === 200);
+});
+
+/**
+ * @param  array<string, mixed>  $message
+ * @return array<string, mixed>
+ */
+function deepseekStructuredCompletion(string $finishReason, array $message): array
+{
+    return [
+        'id' => 'completion-1',
+        'model' => 'deepseek-chat',
+        'choices' => [['index' => 0, 'finish_reason' => $finishReason, 'message' => ['role' => 'assistant', ...$message]]],
+        'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+    ];
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function deepseekStructuredToolCall(string $finishReason): array
+{
+    return deepseekStructuredCompletion($finishReason, ['content' => '', 'tool_calls' => [
+        ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'weather', 'arguments' => '{"city":"Detroit"}']],
+    ]]);
+}
+
+function deepseekStructuredWithWeatherTool(): PendingRequest
+{
+    return Prism::structured()
+        ->using(Provider::DeepSeek, 'deepseek-chat')
+        ->withSchema(new ObjectSchema('weather', 'Weather', [new StringSchema('answer', 'The answer')], ['answer']))
+        ->withTools([
+            Tool::as('weather')
+                ->for('Look up the weather')
+                ->withStringParameter('city', 'The city')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withPrompt('What is the weather in Detroit?');
+}
+
+it('calls tools and returns the structured output', function (): void {
+    Http::fakeSequence()
+        ->push(deepseekStructuredToolCall('tool_calls'))
+        ->push(deepseekStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = deepseekStructuredWithWeatherTool()->withMaxSteps(2)->asStructured();
+
+    $requests = Http::recorded()->map(fn (array $pair): array => $pair[0]->data());
+
+    expect($requests)->toHaveCount(2)
+        ->and($requests[0])->toHaveKeys(['tools', 'response_format'])
+        ->and($requests[1])->toHaveKeys(['tools', 'response_format'])
+        ->and(collect($requests[1]['messages'])->firstWhere('role', 'tool')['content'])->toBe('Sunny in Detroit')
+        ->and($response->toolResults[0]->result)->toBe('Sunny in Detroit')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('does not run a tool call that was cut off while asking for structured output', function (): void {
+    Http::fake(['*' => Http::response(deepseekStructuredToolCall('length'))])->preventStrayRequests();
+
+    $response = deepseekStructuredWithWeatherTool()->withMaxSteps(2)->asStructured();
+
+    Http::assertSentCount(1);
+    expect($response->toolResults)->toBe([])
+        ->and($response->finishReason)->toBe(FinishReason::Length);
+});
+
+it('sends the schema instruction once across the steps of a structured output', function (): void {
+    Http::fakeSequence()
+        ->push(deepseekStructuredToolCall('tool_calls'))
+        ->push(deepseekStructuredToolCall('tool_calls'))
+        ->push(deepseekStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    deepseekStructuredWithWeatherTool()->withMaxSteps(3)->asStructured();
+
+    expect(collect(Http::recorded()[2][0]->data()['messages'])->where('role', 'system'))->toHaveCount(1);
 });

@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Tests\Providers\Ollama;
 
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ArraySchema;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Structured\PendingRequest;
 use Tests\Fixtures\FixtureResponse;
 
 it('returns structured output', function (): void {
@@ -73,4 +76,76 @@ it('maps prompt_eval_cached_count on structured responses', function (): void {
     expect($response->usage->promptTokens)->toBe(8)
         ->and($response->usage->cacheReadInputTokens)->toBe(32)
         ->and($response->usage->completionTokens)->toBe(9);
+});
+
+/**
+ * @param  array<string, mixed>  $message
+ * @return array<string, mixed>
+ */
+function ollamaStructuredCompletion(string $finishReason, array $message): array
+{
+    return [
+        'model' => 'qwen3',
+        'message' => ['role' => 'assistant', ...$message],
+        'done' => true,
+        'done_reason' => $finishReason,
+        'prompt_eval_count' => 10,
+        'eval_count' => 5,
+    ];
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function ollamaStructuredToolCall(string $finishReason): array
+{
+    return ollamaStructuredCompletion($finishReason, ['content' => '', 'tool_calls' => [
+        ['function' => ['name' => 'weather', 'arguments' => ['city' => 'Detroit']]],
+    ]]);
+}
+
+function ollamaStructuredWithWeatherTool(): PendingRequest
+{
+    return Prism::structured()
+        ->using(Provider::Ollama, 'qwen3')
+        ->withSchema(new ObjectSchema('weather', 'Weather', [new StringSchema('answer', 'The answer')], ['answer']))
+        ->withTools([
+            Tool::as('weather')
+                ->for('Look up the weather')
+                ->withStringParameter('city', 'The city')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withPrompt('What is the weather in Detroit?');
+}
+
+it('calls tools first and takes the structured output from a request without them', function (): void {
+    Http::fakeSequence()
+        ->push(ollamaStructuredToolCall('stop'))
+        ->push(ollamaStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = ollamaStructuredWithWeatherTool()->withMaxSteps(1)->asStructured();
+
+    $requests = Http::recorded()->map(fn (array $pair): array => $pair[0]->data());
+
+    expect($requests)->toHaveCount(2)
+        ->and($requests[0])->toHaveKey('tools')->not->toHaveKey('format')
+        ->and($requests[1])->toHaveKey('format')->not->toHaveKey('tools')
+        ->and(collect($requests[1]['messages'])->firstWhere('role', 'tool')['content'])->toBe('Sunny in Detroit')
+        ->and($response->steps[0]->finishReason)->toBe(FinishReason::ToolCalls)
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('replaces free text after a tool call with the structured output and counts the tokens of both', function (): void {
+    Http::fakeSequence()
+        ->push(ollamaStructuredToolCall('stop'))
+        ->push(ollamaStructuredCompletion('stop', ['content' => 'It looks sunny.']))
+        ->push(ollamaStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = ollamaStructuredWithWeatherTool()->withMaxSteps(3)->asStructured();
+
+    Http::assertSentCount(3);
+    expect($response->structured)->toBe(['answer' => 'Sunny'])
+        ->and($response->text)->toBe('{"answer":"Sunny"}')
+        ->and($response->usage->promptTokens)->toBe(30)
+        ->and($response->usage->completionTokens)->toBe(15);
 });

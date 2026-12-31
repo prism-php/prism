@@ -6,7 +6,10 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
+use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Tests\Fixtures\FixtureResponse;
@@ -143,3 +146,17 @@ it('reports Length when the response hits the token limit', function (): void {
     expect($response->finishReason)->toBe(FinishReason::Length)
         ->and($response->text)->toBe('The weather in southern');
 });
+
+it('refuses tools before sending a request', function (Closure $generate): void {
+    Http::fake()->preventStrayRequests();
+
+    $tools = [Tool::as('weather')->for('Look up the weather')->using(fn (): string => 'Sunny')];
+
+    expect(fn () => $generate($tools))->toThrow(PrismException::class, 'Tool calling is not supported by Perplexity');
+
+    Http::assertNothingSent();
+})->with([
+    'text' => fn (array $tools) => Prism::text()->using(Provider::Perplexity, 'sonar')->withTools($tools)->withPrompt('Hi')->asText(),
+    'stream' => fn (array $tools): array => iterator_to_array(Prism::text()->using(Provider::Perplexity, 'sonar')->withTools($tools)->withPrompt('Hi')->asStream()),
+    'structured' => fn (array $tools) => Prism::structured()->using(Provider::Perplexity, 'sonar')->withSchema(new ObjectSchema('answer', 'The answer', []))->withTools($tools)->withPrompt('Hi')->asStructured(),
+]);

@@ -13,6 +13,7 @@ use Prism\Prism\Generation\Continuation;
 use Prism\Prism\Generation\GenerationLoop;
 use Prism\Prism\Generation\StepContext;
 use Prism\Prism\Generation\StepResult;
+use Prism\Prism\Providers\Groq\Concerns\MapsToolCalls;
 use Prism\Prism\Providers\Groq\Concerns\MapsUsage;
 use Prism\Prism\Providers\Groq\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\Groq\Concerns\ValidateResponse;
@@ -24,11 +25,10 @@ use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Meta;
-use Prism\Prism\ValueObjects\ToolCall;
 
 class Text implements TextStepHandler
 {
-    use MapsUsage, ProcessRateLimits, ValidateResponse;
+    use MapsToolCalls, MapsUsage, ProcessRateLimits, ValidateResponse;
 
     public function __construct(protected PendingRequest $client) {}
 
@@ -85,36 +85,5 @@ class Text implements TextStepHandler
         );
 
         return $response;
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>>  $toolCalls
-     * @return array<int, ToolCall>
-     */
-    protected function mapToolCalls(array $toolCalls): array
-    {
-        return array_map(function (array $toolCall): ToolCall {
-            $name = data_get($toolCall, 'function.name', '');
-            $arguments = data_get($toolCall, 'function.arguments', '{}');
-
-            // Some Llama models (e.g. llama-3.3-70b-versatile on Groq) embed
-            // the arguments JSON directly in the function name field, separated
-            // by a comma: "tool_name,{\"arg\":\"val\"}". Groq then rejects the
-            // follow-up turn because the mangled name is not in request.tools.
-            // Detect this pattern and split the name from the inline arguments.
-            if (is_string($name) && str_contains($name, ',{')) {
-                [$extractedName, $inlineArgs] = explode(',', $name, 2);
-                if (json_decode($inlineArgs) !== null) {
-                    $name = $extractedName;
-                    $arguments = $inlineArgs;
-                }
-            }
-
-            return new ToolCall(
-                id: data_get($toolCall, 'id'),
-                name: $name,
-                arguments: $arguments ?: '{}',
-            );
-        }, $toolCalls);
     }
 }

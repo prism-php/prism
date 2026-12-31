@@ -8,14 +8,19 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
 use Prism\Prism\Contracts\StructuredStepHandler;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Generation\Continuation;
 use Prism\Prism\Generation\GenerationLoop;
 use Prism\Prism\Generation\StepContext;
 use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\XAI\Concerns\MapsFinishReason;
+use Prism\Prism\Providers\XAI\Concerns\MapsToolCalls;
 use Prism\Prism\Providers\XAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\XAI\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\XAI\Maps\MessageMap;
+use Prism\Prism\Providers\XAI\Maps\ToolChoiceMap;
+use Prism\Prism\Providers\XAI\Maps\ToolMap;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -24,6 +29,7 @@ use Prism\Prism\ValueObjects\Meta;
 class Structured implements StructuredStepHandler
 {
     use MapsFinishReason;
+    use MapsToolCalls;
     use MapsUsage;
     use ValidatesResponses;
 
@@ -54,10 +60,17 @@ class Structured implements StructuredStepHandler
         $content = is_array($rawContent) ? json_encode($rawContent) : $rawContent;
         $parsed ??= is_array($rawContent) ? $rawContent : null;
 
+        $finishReason = $this->mapFinishReason($data);
+        $toolCalls = $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls') ?? []);
+        $executableToolCalls = $finishReason === FinishReason::ToolCalls ? $toolCalls : [];
+
         return new StepResult(
-            message: new AssistantMessage($content),
-            finishReason: $this->mapFinishReason($data),
+            message: new AssistantMessage($content, $executableToolCalls),
+            finishReason: $finishReason,
+            continuation: $executableToolCalls === [] ? Continuation::Stop : Continuation::Continue,
             text: $content,
+            toolCalls: $toolCalls,
+            executableToolCalls: $executableToolCalls,
             usage: $this->mapUsage((array) data_get($data, 'usage', [])),
             meta: new Meta(
                 id: data_get($data, 'id'),
@@ -84,6 +97,8 @@ class Structured implements StructuredStepHandler
             ], Arr::whereNotNull([
                 'temperature' => $request->temperature(),
                 'top_p' => $request->topP(),
+                'tools' => ToolMap::map($request->tools()) ?: null,
+                'tool_choice' => $request->tools() === [] ? null : ToolChoiceMap::map($request->toolChoice()),
             ]))
         );
 
