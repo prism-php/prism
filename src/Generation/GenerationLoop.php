@@ -6,6 +6,7 @@ namespace Prism\Prism\Generation;
 
 use Closure;
 use Generator;
+use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Contracts\StreamStepHandler;
@@ -37,14 +38,39 @@ class GenerationLoop
     use CallsTools;
 
     protected const REPLACED_METHODS = [
+        'addStep',
+        'buildTempResponse',
         'callTools',
         'callToolsAndYieldEvents',
-        'groupToolCallsByConcurrency',
-        'executeToolsWithConcurrency',
+        'canContinue',
+        'continueOrEnd',
+        'createResponse',
+        'determineIfStructuredStep',
+        'emitStreamEndEvent',
+        'executeCustomToolsAndContinue',
+        'executeCustomToolsAndFinalize',
         'executeToolCall',
-        'resolveTool',
+        'executeToolsWithConcurrency',
+        'finalizeStepUsage',
+        'finalizeWithToolCalls',
+        'groupToolCallsByConcurrency',
+        'handleFinalStop',
+        'handlePause',
+        'handleStop',
         'handleToolCalls',
+        'hasCustomToolCalls',
+        'hasOnlyStructuredTools',
+        'hasStructuredToolCall',
+        'includesStructuredTool',
+        'isInitialStep',
+        'prepareTempResponse',
+        'processStream',
+        'recordStepUsage',
+        'resolveTool',
+        'sendAndRespond',
+        'sendStructuredResponse',
         'shouldContinue',
+        'shouldExecuteToolCalls',
     ];
 
     public function __construct(protected ?int $maxSteps = null) {}
@@ -123,11 +149,11 @@ class GenerationLoop
      */
     protected function refuseIgnoredOverrides(TextStepHandler|StructuredStepHandler|StreamStepHandler $handler): void
     {
-        if (get_parent_class($handler) === false) {
+        if (! Arr::first(class_parents($handler), fn (string $parent): bool => str_starts_with($parent, 'Prism\\Prism\\Providers\\'))) {
             return;
         }
 
-        // Handlers used to run their own loop. An override that blocks a tool there is never called now, so the tool would run.
+        // Nothing calls these on a handler. Without this, an override that blocks a tool would be skipped and the tool would run.
         foreach (self::REPLACED_METHODS as $method) {
             if (method_exists($handler, $method)) {
                 throw PrismException::ignoredHandlerOverride($handler::class, $method);

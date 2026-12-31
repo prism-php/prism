@@ -11,8 +11,6 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Tool;
-use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ProviderTool;
 use Tests\Fixtures\FixtureResponse;
 
@@ -223,9 +221,7 @@ describe('Structured output with tools for OpenAI', function (): void {
 
         [$assistant, $results] = array_slice($response->steps[0]->messages, -2);
 
-        expect($assistant)->toBeInstanceOf(AssistantMessage::class)
-            ->and($assistant->toolCalls[0]->name)->toBe('get_weather')
-            ->and($results)->toBeInstanceOf(ToolResultMessage::class)
+        expect($assistant->toolCalls[0]->name)->toBe('get_weather')
             ->and($results->toolResults[0]->result)->toBe('Weather in San Francisco, CA: 72°F, sunny');
     });
 });

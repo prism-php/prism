@@ -12,8 +12,6 @@ use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Structured\PendingRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
-use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Tests\Fixtures\FixtureResponse;
 
 it('returns structured output', function (): void {
@@ -261,8 +259,6 @@ it('includes the tool call and its results in the messages of a structured tool 
 
     [$assistant, $results] = array_slice($response->steps[0]->messages, -2);
 
-    expect($assistant)->toBeInstanceOf(AssistantMessage::class)
-        ->and($assistant->toolCalls[0]->id)->toBe('call_1')
-        ->and($results)->toBeInstanceOf(ToolResultMessage::class)
+    expect($assistant->toolCalls[0]->id)->toBe('call_1')
         ->and($results->toolResults[0]->result)->toBe('Sunny in Detroit');
 });

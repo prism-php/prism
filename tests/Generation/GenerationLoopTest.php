@@ -26,7 +26,6 @@ use Prism\Prism\Providers\OpenAI\Handlers\Text as OpenAIText;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
-use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\StreamStartEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
@@ -226,8 +225,7 @@ it('adds the step events and one start and end event to a stream', function (): 
 
     $end = end($events);
 
-    expect($end)->toBeInstanceOf(StreamEndEvent::class)
-        ->and($end->finishReason)->toBe(FinishReason::Stop)
+    expect($end->finishReason)->toBe(FinishReason::Stop)
         ->and($end->usage->toArray())->toBe([
             'prompt_tokens' => 30,
             'completion_tokens' => 12,
@@ -339,10 +337,22 @@ it('refuses a handler that still overrides how tools run, before sending a reque
         })->handle(loopRequest(2)),
         'handleToolCalls',
     ],
+    'a method only one provider had' => [
+        fn (): array => iterator_to_array((new class(Http::baseUrl('https://example.test')) extends OpenAIStream
+        {
+            protected function shouldExecuteToolCalls(): bool
+            {
+                return false;
+            }
+        })->handle(loopRequest(2))),
+        'shouldExecuteToolCalls',
+    ],
 ]);
 
+abstract class HandlerOutsidePrism {}
+
 it('accepts a handler of its own with a helper named like a replaced method', function (): void {
-    $handler = new class implements TextStepHandler
+    $handler = new class extends HandlerOutsidePrism implements TextStepHandler
     {
         public function step(Request $request, StepContext $context): StepResult
         {

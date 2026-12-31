@@ -179,7 +179,7 @@ public function text(TextRequest $request): TextResponse
 
 After each step, the loop runs the tools, then adds the assistant message and the tool results to the request. Don't do either in your handler, or they'll happen twice. On the next step, `$request->messages()` already includes them.
 
-If you extend one of Prism's handlers, the loop throws a `PrismException` before the first request when your class overrides a method the loop has replaced, such as `callTools()` or `handleToolCalls()`. The loop would never call it, so an override that blocks a tool would have no effect. Block or change a tool inside the tool itself.
+If you extend one of Prism's handlers, the loop throws a `PrismException` before the first request when your class overrides a method the loop has replaced, such as `callTools()`, `handleToolCalls()` or `addStep()`. The loop would never call it, so an override that blocks a tool would have no effect. Block or change a tool inside the tool itself.
 
 Three parts of the `StepResult` control what happens next:
 

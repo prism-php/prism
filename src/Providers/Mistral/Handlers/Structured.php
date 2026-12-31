@@ -44,12 +44,10 @@ class Structured implements StructuredStepHandler
         return (new GenerationLoop(maxSteps: $request->maxSteps() ?: PHP_INT_MAX))->structured($this, $request);
     }
 
-    /**
-     * Mistral rejects response_format alongside tools, so the answer needs its own request.
-     */
     #[\Override]
     public function step(Request $request, StepContext $context): StepResult
     {
+        // Mistral rejects response_format alongside tools, so the answer needs its own request.
         $useTools = $request->tools() !== [] && ! $context->isPastLimit();
 
         $response = $this->sendValidRequest($request, $useTools);

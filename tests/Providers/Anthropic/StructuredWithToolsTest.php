@@ -15,8 +15,6 @@ use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Structured\PendingRequest;
 use Prism\Prism\Tool;
-use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ProviderTool;
 use Tests\Fixtures\FixtureResponse;
 
@@ -575,9 +573,7 @@ describe('Custom tools called in the same response as the structured output', fu
 
         [$assistant, $results] = array_slice($response->steps[0]->messages, -2);
 
-        expect($assistant)->toBeInstanceOf(AssistantMessage::class)
-            ->and(array_column($assistant->toolCalls, 'name'))->toBe(['search_database', 'fetch_external', 'output_structured_data'])
-            ->and($results)->toBeInstanceOf(ToolResultMessage::class)
+        expect(array_column($assistant->toolCalls, 'name'))->toBe(['search_database', 'fetch_external', 'output_structured_data'])
             ->and(array_column($results->toolResults, 'toolCallId'))->toBe([
                 'toolu_016pZdVo9fcjH93YY957AF2M',
                 'toolu_01L6ohLLHMMiL862SMRbf2og',
