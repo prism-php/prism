@@ -98,7 +98,7 @@ class Structured implements StructuredStepHandler
             ),
             additionalContent: [
                 ...Arr::whereNotNull([
-                    'citations' => $this->extractCitations($data),
+                    'citations' => $this->extractCitations($data, finalMessageOnly: ! $endedInToolCalls),
                 ]),
                 ...$replayContent,
             ],

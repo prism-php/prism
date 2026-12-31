@@ -104,9 +104,13 @@ trait CallsTools
         $results = [];
 
         $concurrentClosures = [];
+        $handler = static::class;
 
         foreach ($groupedToolCalls['concurrent'] as $index => $toolCall) {
-            $concurrentClosures[$index] = fn () => $this->executeToolCall($tools, $toolCall, $messageId);
+            $calledTool = $this->resolveTool($toolCall->name, $tools);
+
+            // These closures are serialized: $this would pull in the whole container, and static:: would lose the subclass.
+            $concurrentClosures[$index] = static fn (): array => $handler::executeToolCall([$calledTool], $toolCall, $messageId);
         }
 
         if ($concurrentClosures !== []) {
