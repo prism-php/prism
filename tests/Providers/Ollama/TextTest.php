@@ -353,6 +353,48 @@ describe('Tool execution gating', function (): void {
     ]);
 });
 
+it('gives each tool call without an id its own id', function (array $sentId): void {
+    $call = fn (string $city): array => [...$sentId, 'function' => ['name' => 'get_weather', 'arguments' => ['city' => $city]]];
+
+    Http::fakeSequence()
+        ->push([
+            'message' => ['role' => 'assistant', 'content' => '', 'tool_calls' => [$call('Detroit'), $call('Chicago')]],
+            'done_reason' => 'stop',
+            'done' => true,
+        ])
+        ->push([
+            'message' => ['role' => 'assistant', 'content' => 'Sunny in both.'],
+            'done_reason' => 'stop',
+            'done' => true,
+        ]);
+
+    $response = Prism::text()
+        ->using('ollama', 'qwen2.5:14b')
+        ->withTools([
+            Tool::as('get_weather')
+                ->for('Get the weather for a city')
+                ->withStringParameter('city', 'The city')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withMaxSteps(2)
+        ->withPrompt('What is the weather in Detroit and Chicago?')
+        ->asText();
+
+    [$detroit, $chicago] = $response->steps[0]->toolCalls;
+
+    expect($detroit->id)->not->toBe('')
+        ->and($chicago->id)->not->toBe('')
+        ->and($chicago->id)->not->toBe($detroit->id)
+        ->and(array_column($response->steps[0]->toolResults, 'result', 'toolCallId'))->toBe([
+            $detroit->id => 'Sunny in Detroit',
+            $chicago->id => 'Sunny in Chicago',
+        ])
+        ->and(array_column($response->steps[1]->messages[1]->toolCalls, 'id'))->toBe([$detroit->id, $chicago->id]);
+})->with([
+    'no id' => [[]],
+    'an empty id' => [['id' => '']],
+]);
+
 function ollamaUsageResponse(array $counters): array
 {
     return [

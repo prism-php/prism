@@ -6,65 +6,52 @@ namespace Prism\Prism\Providers\Ollama\Handlers;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Arr;
+use Prism\Prism\Contracts\StructuredStepHandler;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\Ollama\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Ollama\Concerns\MapsUsage;
 use Prism\Prism\Providers\Ollama\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Ollama\Maps\MessageMap;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response;
-use Prism\Prism\Structured\ResponseBuilder;
-use Prism\Prism\Structured\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Meta;
 
-class Structured
+class Structured implements StructuredStepHandler
 {
     use MapsFinishReason;
     use MapsUsage;
     use ValidatesResponse;
 
-    protected ResponseBuilder $responseBuilder;
-
-    public function __construct(protected PendingRequest $client)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client) {}
 
     public function handle(Request $request): Response
+    {
+        return (new GenerationLoop)->structured($this, $request);
+    }
+
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
         $data = $this->sendRequest($request);
 
         $this->validateResponse($data);
 
-        $responseMessage = new AssistantMessage(
-            data_get($data, 'message.content') ?? '',
-        );
+        $text = data_get($data, 'message.content') ?? '';
 
-        $request->addMessage($responseMessage);
-
-        $this->addStep($data, $request);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function addStep(array $data, Request $request): void
-    {
-        $this->responseBuilder->addStep(new Step(
-            text: data_get($data, 'message.content') ?? '',
+        return new StepResult(
+            message: new AssistantMessage($text),
             finishReason: $this->mapFinishReason($data),
+            text: $text,
             usage: $this->mapUsage($data),
             meta: new Meta(
                 id: '',
                 model: $request->model(),
             ),
-            messages: $request->messages(),
-            systemPrompts: $request->systemPrompts(),
-            additionalContent: [],
             raw: $data,
-        ));
+        );
     }
 
     /**
