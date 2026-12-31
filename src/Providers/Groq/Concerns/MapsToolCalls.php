@@ -18,11 +18,8 @@ trait MapsToolCalls
             $name = data_get($toolCall, 'function.name', '');
             $arguments = data_get($toolCall, 'function.arguments', '{}');
 
-            // Some Llama models (e.g. llama-3.3-70b-versatile on Groq) embed
-            // the arguments JSON directly in the function name field, separated
-            // by a comma: "tool_name,{\"arg\":\"val\"}". Groq then rejects the
-            // follow-up turn because the mangled name is not in request.tools.
-            // Detect this pattern and split the name from the inline arguments.
+            // Some Llama models put the arguments in the name: `tool_name,{"arg":"val"}`.
+            // Groq rejects the next request if that name is sent back.
             if (is_string($name) && str_contains($name, ',{')) {
                 [$extractedName, $inlineArgs] = explode(',', $name, 2);
                 if (json_decode($inlineArgs) !== null) {

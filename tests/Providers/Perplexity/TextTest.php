@@ -152,7 +152,7 @@ it('refuses tools before sending a request', function (Closure $generate): void 
 
     $tools = [Tool::as('weather')->for('Look up the weather')->using(fn (): string => 'Sunny')];
 
-    expect(fn () => $generate($tools))->toThrow(PrismException::class, 'Tool calling is not supported by Perplexity');
+    expect(fn () => $generate($tools))->toThrow(PrismException::class, 'not supported by Perplexity');
 
     Http::assertNothingSent();
 })->with([

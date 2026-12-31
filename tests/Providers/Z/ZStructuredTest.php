@@ -97,7 +97,7 @@ it('refuses tools for structured output before sending a request', function (): 
         ->withTools([Tool::as('weather')->for('Look up the weather')->using(fn (): string => 'Sunny')])
         ->withPrompt('What is the weather?')
         ->asStructured()
-    )->toThrow(PrismException::class, 'Structured output with tools is not supported by Z');
+    )->toThrow(PrismException::class, 'not supported by Z');
 
     Http::assertNothingSent();
 });

@@ -47,7 +47,7 @@ class Structured implements StructuredStepHandler
             return $this->structuredResult($request);
         }
 
-        $data = $this->sendRequest($request, useTools: true);
+        $data = $this->sendToolRequest($request);
 
         $this->validateResponse($data);
 
@@ -102,7 +102,24 @@ class Structured implements StructuredStepHandler
     /**
      * @return array<string, mixed>
      */
-    protected function sendRequest(Request $request, bool $useTools = false): array
+    protected function sendToolRequest(Request $request): array
+    {
+        return $this->post($request, ['tools' => ToolMap::map($request->tools())]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function sendRequest(Request $request): array
+    {
+        return $this->post($request, ['format' => $request->schema()->toArray()]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    protected function post(Request $request, array $options): array
     {
         /** @var \Illuminate\Http\Client\Response $response */
         $response = $this->client->post('api/chat', [
@@ -111,7 +128,7 @@ class Structured implements StructuredStepHandler
                 $request->systemPrompts(),
                 $request->messages()
             )))->map(),
-            ...$useTools ? ['tools' => ToolMap::map($request->tools())] : ['format' => $request->schema()->toArray()],
+            ...$options,
             'stream' => false,
             ...Arr::whereNotNull([
                 'keep_alive' => $request->providerOptions('keep_alive'),

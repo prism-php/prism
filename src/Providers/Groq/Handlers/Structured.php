@@ -46,7 +46,7 @@ class Structured implements StructuredStepHandler
             return $this->structuredResult($request);
         }
 
-        $response = $this->sendRequest($request, useTools: true);
+        $response = $this->sendToolRequest($request);
 
         $this->validateResponse($response);
 
@@ -109,7 +109,23 @@ class Structured implements StructuredStepHandler
         );
     }
 
-    protected function sendRequest(Request $request, bool $useTools = false): ClientResponse
+    protected function sendToolRequest(Request $request): ClientResponse
+    {
+        return $this->post($request, [
+            'tools' => ToolMap::map($request->tools()),
+            'tool_choice' => ToolChoiceMap::map($request->toolChoice()),
+        ]);
+    }
+
+    protected function sendRequest(Request $request): ClientResponse
+    {
+        return $this->post($request, ['response_format' => ['type' => 'json_object']]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     */
+    protected function post(Request $request, array $options): ClientResponse
     {
         /** @var ClientResponse $response */
         $response = $this->client->post(
@@ -121,9 +137,7 @@ class Structured implements StructuredStepHandler
             ], Arr::whereNotNull([
                 'temperature' => $request->temperature(),
                 'top_p' => $request->topP(),
-                'tools' => $useTools ? ToolMap::map($request->tools()) : null,
-                'tool_choice' => $useTools ? ToolChoiceMap::map($request->toolChoice()) : null,
-                'response_format' => $useTools ? null : ['type' => 'json_object'],
+                ...$options,
             ]))
         );
 
