@@ -656,6 +656,26 @@ describe('tool execution gating', function (): void {
         'STOP in a separate chunk' => [[geminiGatingFunctionCallChunk(), geminiGatingChunk([['text' => '']], 'STOP')]],
     ]);
 
+    it('sends the id of a function call back with its result', function (): void {
+        Http::fake([
+            '*' => Http::sequence()
+                ->push(geminiGatingSse(
+                    geminiGatingChunk([['functionCall' => ['name' => 'get_weather', 'args' => ['city' => 'Detroit'], 'id' => 'n1jz8g1x']]], 'STOP'),
+                ), 200, ['Content-Type' => 'text/event-stream'])
+                ->push(geminiGatingSse(geminiGatingChunk([['text' => 'Sunny.']], 'STOP')), 200, ['Content-Type' => 'text/event-stream']),
+        ])->preventStrayRequests();
+
+        $calls = 0;
+        $events = geminiGatingStream($calls);
+
+        $contents = Http::recorded()[1][0]->data()['contents'];
+
+        expect($events->whereInstanceOf(ToolCallEvent::class)->sole()->toolCall->id)->toBe('n1jz8g1x')
+            ->and($events->whereInstanceOf(ToolResultEvent::class)->sole()->toolResult->toolCallId)->toBe('n1jz8g1x')
+            ->and(data_get($contents, '1.parts.0.functionCall.id'))->toBe('n1jz8g1x')
+            ->and(data_get($contents, '2.parts.0.functionResponse.id'))->toBe('n1jz8g1x');
+    });
+
     it('reports ToolCalls when max steps ends the stream on a tool call', function (array $chunks): void {
         Http::fake([
             '*' => Http::response(geminiGatingSse(...$chunks), 200, ['Content-Type' => 'text/event-stream']),
