@@ -5,6 +5,10 @@ namespace Prism\Prism\Providers\Groq\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
+use Prism\Prism\Contracts\StructuredStepHandler;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\Groq\Concerns\MapsUsage;
 use Prism\Prism\Providers\Groq\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\Groq\Concerns\ValidateResponse;
@@ -12,24 +16,23 @@ use Prism\Prism\Providers\Groq\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Groq\Maps\MessageMap;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
-use Prism\Prism\Structured\ResponseBuilder;
-use Prism\Prism\Structured\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Meta;
 
-class Structured
+class Structured implements StructuredStepHandler
 {
     use MapsUsage, ProcessRateLimits, ValidateResponse;
 
-    protected ResponseBuilder $responseBuilder;
-
-    public function __construct(protected PendingRequest $client)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client) {}
 
     public function handle(Request $request): StructuredResponse
+    {
+        return (new GenerationLoop)->structured($this, $request);
+    }
+
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
         $request = $this->appendMessageForJsonMode($request);
 
@@ -39,7 +42,20 @@ class Structured
 
         $data = $response->json();
 
-        return $this->createResponse($request, $data, $response);
+        $text = data_get($data, 'choices.0.message.content') ?? '';
+
+        return new StepResult(
+            message: new AssistantMessage($text),
+            finishReason: FinishReasonMap::map(data_get($data, 'choices.0.finish_reason', '')),
+            text: $text,
+            usage: $this->mapUsage(data_get($data, 'usage') ?? []),
+            meta: new Meta(
+                id: data_get($data, 'id'),
+                model: data_get($data, 'model'),
+                rateLimits: $this->processRateLimits($response),
+            ),
+            raw: $data,
+        );
     }
 
     protected function sendRequest(Request $request): ClientResponse
@@ -59,36 +75,6 @@ class Structured
         );
 
         return $response;
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function createResponse(Request $request, array $data, ClientResponse $clientResponse): StructuredResponse
-    {
-        $text = data_get($data, 'choices.0.message.content') ?? '';
-
-        $responseMessage = new AssistantMessage($text);
-        $request->addMessage($responseMessage);
-
-        $step = new Step(
-            text: $text,
-            finishReason: FinishReasonMap::map(data_get($data, 'choices.0.finish_reason', '')),
-            usage: $this->mapUsage(data_get($data, 'usage') ?? []),
-            meta: new Meta(
-                id: data_get($data, 'id'),
-                model: data_get($data, 'model'),
-                rateLimits: $this->processRateLimits($clientResponse),
-            ),
-            messages: $request->messages(),
-            systemPrompts: $request->systemPrompts(),
-            additionalContent: [],
-            raw: $data,
-        );
-
-        $this->responseBuilder->addStep($step);
-
-        return $this->responseBuilder->toResponse();
     }
 
     protected function appendMessageForJsonMode(Request $request): Request

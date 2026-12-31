@@ -7,32 +7,35 @@ namespace Prism\Prism\Providers\XAI\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
+use Prism\Prism\Contracts\StructuredStepHandler;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\XAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\XAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\XAI\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\XAI\Maps\MessageMap;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
-use Prism\Prism\Structured\ResponseBuilder;
-use Prism\Prism\Structured\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Meta;
 
-class Structured
+class Structured implements StructuredStepHandler
 {
     use MapsFinishReason;
     use MapsUsage;
     use ValidatesResponses;
 
-    protected ResponseBuilder $responseBuilder;
-
-    public function __construct(protected PendingRequest $client)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client) {}
 
     public function handle(Request $request): StructuredResponse
+    {
+        return (new GenerationLoop)->structured($this, $request);
+    }
+
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
         $response = $this->sendRequest($request);
 
@@ -51,37 +54,18 @@ class Structured
         $content = is_array($rawContent) ? json_encode($rawContent) : $rawContent;
         $parsed ??= is_array($rawContent) ? $rawContent : null;
 
-        $responseMessage = new AssistantMessage($content);
-
-        $request->addMessage($responseMessage);
-
-        $this->addStep($data, $request, $parsed);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @param  array<string, mixed>|null  $parsed
-     */
-    protected function addStep(array $data, Request $request, ?array $parsed): void
-    {
-        $rawContent = data_get($data, 'choices.0.message.content') ?? '';
-
-        $this->responseBuilder->addStep(new Step(
-            text: is_array($rawContent) ? json_encode($rawContent) : $rawContent,
+        return new StepResult(
+            message: new AssistantMessage($content),
             finishReason: $this->mapFinishReason($data),
+            text: $content,
             usage: $this->mapUsage((array) data_get($data, 'usage', [])),
             meta: new Meta(
                 id: data_get($data, 'id'),
                 model: data_get($data, 'model'),
             ),
-            messages: $request->messages(),
-            systemPrompts: $request->systemPrompts(),
-            additionalContent: [],
             structured: $parsed ?? [],
             raw: $data,
-        ));
+        );
     }
 
     protected function sendRequest(Request $request): ClientResponse

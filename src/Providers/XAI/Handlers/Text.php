@@ -7,9 +7,13 @@ namespace Prism\Prism\Providers\XAI\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
-use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Contracts\TextStepHandler;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\XAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\XAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\XAI\Concerns\ValidatesResponses;
@@ -18,29 +22,25 @@ use Prism\Prism\Providers\XAI\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\XAI\Maps\ToolMap;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
-use Prism\Prism\Text\ResponseBuilder;
-use Prism\Prism\Text\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ToolCall;
-use Prism\Prism\ValueObjects\ToolResult;
 
-class Text
+class Text implements TextStepHandler
 {
-    use CallsTools;
     use MapsFinishReason;
     use MapsUsage;
     use ValidatesResponses;
 
-    protected ResponseBuilder $responseBuilder;
-
-    public function __construct(protected PendingRequest $client)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client) {}
 
     public function handle(Request $request): TextResponse
+    {
+        return (new GenerationLoop)->text($this, $request);
+    }
+
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
         $response = $this->sendRequest($request);
 
@@ -48,59 +48,31 @@ class Text
 
         $data = $response->json();
 
-        // Handle potential refusal from XAI
         $this->handleRefusal(data_get($data, 'choices.0.message', []));
 
         $finishReason = $this->mapFinishReason($data);
-
-        return match ($finishReason) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
-            default => $this->handleStop($data, $request),
-        };
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleToolCalls(array $data, Request $request): TextResponse
-    {
+        $text = data_get($data, 'choices.0.message.content') ?? '';
         $toolCalls = $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', []));
+        $endedInToolCalls = $finishReason === FinishReason::ToolCalls;
 
-        if ($toolCalls === []) {
+        if ($endedInToolCalls && $toolCalls === []) {
             throw new PrismException('XAI: finish reason is tool_calls but no tool calls found in response');
         }
 
-        $toolResults = $this->callTools($request->tools(), $toolCalls);
-
-        $this->addStep($data, $request, $toolResults);
-
-        $request->addMessage(new AssistantMessage(
-            data_get($data, 'choices.0.message.content') ?? '',
-            $toolCalls,
-        ));
-        $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        if ($this->shouldContinue($request)) {
-            return $this->handle($request);
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleStop(array $data, Request $request): TextResponse
-    {
-        $this->addStep($data, $request);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    protected function shouldContinue(Request $request): bool
-    {
-        return $this->responseBuilder->steps->count() < $request->maxSteps();
+        return new StepResult(
+            message: new AssistantMessage($text, $endedInToolCalls ? $toolCalls : []),
+            finishReason: $finishReason,
+            continuation: $endedInToolCalls ? Continuation::Continue : Continuation::Stop,
+            text: $text,
+            toolCalls: $toolCalls,
+            executableToolCalls: $endedInToolCalls ? $toolCalls : [],
+            usage: $this->mapUsage((array) data_get($data, 'usage', [])),
+            meta: new Meta(
+                id: data_get($data, 'id'),
+                model: data_get($data, 'model'),
+            ),
+            raw: $data,
+        );
     }
 
     protected function sendRequest(Request $request): ClientResponse
@@ -143,29 +115,5 @@ class Text
             name: data_get($toolCall, 'function.name'),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @param  array<int, ToolResult>  $toolResults
-     */
-    protected function addStep(array $data, Request $request, array $toolResults = []): void
-    {
-        $this->responseBuilder->addStep(new Step(
-            text: data_get($data, 'choices.0.message.content') ?? '',
-            finishReason: $this->mapFinishReason($data),
-            toolCalls: $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', [])),
-            toolResults: $toolResults,
-            providerToolCalls: [],
-            usage: $this->mapUsage((array) data_get($data, 'usage', [])),
-            meta: new Meta(
-                id: data_get($data, 'id'),
-                model: data_get($data, 'model'),
-            ),
-            messages: $request->messages(),
-            systemPrompts: $request->systemPrompts(),
-            additionalContent: [],
-            raw: $data,
-        ));
     }
 }

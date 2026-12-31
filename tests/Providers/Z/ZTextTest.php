@@ -6,6 +6,7 @@ namespace Tests\Providers\Z;
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Enums\ToolChoice;
@@ -148,6 +149,48 @@ describe('Text generation for Z', function (): void {
                 'call_-8062812703858712887',
                 'call_-8062812703858712886',
             ]);
+    });
+
+    it('forces the chosen tool on the first step only', function (): void {
+        FixtureResponse::fakeResponseSequence('chat/completions', 'z/generate-text-with-multiple-tools');
+
+        Prism::text()
+            ->using(Provider::Z, 'z-model')
+            ->withTools([
+                Tool::as('get_weather')
+                    ->for('use this tool when you need to get wather for the city')
+                    ->withStringParameter('city', 'The city that you want the weather for')
+                    ->using(fn (string $city): string => 'The weather will be 45° and cold'),
+                Tool::as('search_games')
+                    ->for('useful for searching curret games times in the city')
+                    ->withStringParameter('city', 'The city that you want the game times for')
+                    ->using(fn (string $city): string => 'The tigers game is at 3pm in detroit'),
+            ])
+            ->withToolChoice('search_games')
+            ->withMaxSteps(4)
+            ->withPrompt('What time is the tigers game today in Detroit and should I wear a coat?')
+            ->asText();
+
+        $toolChoices = Http::recorded()->map(fn (array $exchange): mixed => $exchange[0]->data()['tool_choice']);
+
+        expect($toolChoices->all())->toBe([
+            ['type' => 'function', 'function' => ['name' => 'search_games']],
+            'auto',
+        ]);
+    });
+
+    it('returns the conversation with the final answer once', function (): void {
+        FixtureResponse::fakeResponseSequence('chat/completions', 'z/generate-text-with-a-prompt');
+
+        $response = Prism::text()
+            ->using(Provider::Z, 'z-model')
+            ->withPrompt('Hello!')
+            ->asText();
+
+        expect($response->messages->map(fn (Message $message): string => $message->content)->all())->toBe([
+            'Hello!',
+            'Hello! How can I help you today?',
+        ]);
     });
 });
 
