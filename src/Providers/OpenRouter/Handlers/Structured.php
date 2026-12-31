@@ -8,7 +8,6 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Prism\Prism\Contracts\StructuredStepHandler;
 use Prism\Prism\Enums\FinishReason;
-use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStructuredDecodingException;
 use Prism\Prism\Generation\Continuation;
 use Prism\Prism\Generation\GenerationLoop;
@@ -108,16 +107,6 @@ class Structured implements StructuredStepHandler
         );
 
         return $response->json() ?? [];
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function validateResponse(array $data): void
-    {
-        if ($data === []) {
-            throw PrismException::providerResponseError('OpenRouter Error: Empty response');
-        }
     }
 
     /**

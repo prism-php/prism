@@ -22,6 +22,7 @@ use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\ValueObjects\Usage;
 use Tests\Fixtures\FixtureResponse;
 
 beforeEach(function (): void {
@@ -924,7 +925,7 @@ it('reports no usage for a later step that sends none', function (): void {
 
     $calls = 0;
     $events = ollamaGatingStream($calls);
-    $stepUsages = $events->whereInstanceOf(StepFinishEvent::class)->map(fn (StepFinishEvent $event): ?array => $event->usage instanceof \Prism\Prism\ValueObjects\Usage ? [$event->usage->promptTokens, $event->usage->completionTokens] : null)->values()->all();
+    $stepUsages = $events->whereInstanceOf(StepFinishEvent::class)->map(fn (StepFinishEvent $event): ?array => $event->usage instanceof Usage ? [$event->usage->promptTokens, $event->usage->completionTokens] : null)->values()->all();
     $total = $events->whereInstanceOf(StreamEndEvent::class)->sole()->usage;
 
     expect($stepUsages)->toBe([[10, 5], null])

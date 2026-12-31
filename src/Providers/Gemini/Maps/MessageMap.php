@@ -81,6 +81,7 @@ class MessageMap
         foreach ($message->toolResults as $toolResult) {
             $parts[] = [
                 'functionResponse' => [
+                    ...$this->mapCallId($toolResult->toolCallId, $toolResult->toolName),
                     'name' => $toolResult->toolName,
                     'response' => [
                         'name' => $toolResult->toolName,
@@ -130,6 +131,7 @@ class MessageMap
         foreach ($message->toolCalls as $toolCall) {
             $parts[] = Arr::whereNotNull([
                 'functionCall' => [
+                    ...$this->mapCallId($toolCall->id, $toolCall->name),
                     'name' => $toolCall->name,
                     ...count($toolCall->arguments()) ? [
                         'args' => $toolCall->arguments(),
@@ -143,6 +145,15 @@ class MessageMap
             'role' => 'model',
             'parts' => $parts,
         ];
+    }
+
+    /**
+     * @return array{id?: string}
+     */
+    protected function mapCallId(string $id, string $name): array
+    {
+        // Conversations stored by older versions have the function name as the id, which can't pair two calls to one function.
+        return $id === '' || $id === $name ? [] : ['id' => $id];
     }
 
     /**

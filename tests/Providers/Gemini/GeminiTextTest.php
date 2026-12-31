@@ -125,6 +125,44 @@ describe('Text generation for Gemini', function (): void {
             ->and($response->text)->toBe('The tigers game is at 3pm today in Detroit.  The weather will be 45° and cold, so you should wear a coat.');
     });
 
+    it('sends the id of every function call back with its result', function (): void {
+        Http::fake([
+            '*' => Http::sequence()
+                ->push([
+                    'candidates' => [[
+                        'content' => ['role' => 'model', 'parts' => [
+                            ['functionCall' => ['name' => 'get_weather', 'args' => ['city' => 'Paris'], 'id' => 'n1jz8g1x'], 'thoughtSignature' => 'c2ln'],
+                            ['functionCall' => ['name' => 'get_weather', 'args' => ['city' => 'London'], 'id' => 'q7rt2k5w']],
+                        ]],
+                        'finishReason' => 'STOP',
+                    ]],
+                    'modelVersion' => 'gemini-3.6-flash',
+                ])
+                ->push([
+                    'candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Sunny in both.']]], 'finishReason' => 'STOP']],
+                    'modelVersion' => 'gemini-3.6-flash',
+                ]),
+        ])->preventStrayRequests();
+
+        $response = Prism::text()
+            ->using(Provider::Gemini, 'gemini-3.6-flash')
+            ->withPrompt('What is the weather in Paris and in London?')
+            ->withTools([
+                (new Tool)->as('get_weather')->for('Get the weather')->withStringParameter('city', 'The city')
+                    ->using(fn (string $city): string => "Sunny in {$city}"),
+            ])
+            ->withMaxSteps(2)
+            ->asText();
+
+        $contents = Http::recorded()[1][0]->data()['contents'];
+
+        expect($response->text)->toBe('Sunny in both.')
+            ->and(array_column($response->steps[0]->toolCalls, 'id'))->toBe(['n1jz8g1x', 'q7rt2k5w'])
+            ->and(array_column($response->steps[0]->toolResults, 'toolCallId'))->toBe(['n1jz8g1x', 'q7rt2k5w'])
+            ->and(data_get($contents, '1.parts.*.functionCall.id'))->toBe(['n1jz8g1x', 'q7rt2k5w'])
+            ->and(data_get($contents, '2.parts.*.functionResponse.id'))->toBe(['n1jz8g1x', 'q7rt2k5w']);
+    });
+
     it('handles specific tool choice', function (): void {
         FixtureResponse::fakeResponseSequence('*', 'gemini/generate-text-with-required-tool-call');
 
