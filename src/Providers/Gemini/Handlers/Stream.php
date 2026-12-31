@@ -385,7 +385,7 @@ class Stream
                 }
 
                 $toolCalls[$nextIndex] = [
-                    'id' => EventID::generate('gm'),
+                    'id' => data_get($part, 'functionCall.id') ?: EventID::generate('gm'),
                     'name' => data_get($part, 'functionCall.name'),
                     'arguments' => data_get($part, 'functionCall.args', []),
                     // Use part's signature if present, otherwise fall back to stored one

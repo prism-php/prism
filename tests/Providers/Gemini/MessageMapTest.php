@@ -164,6 +164,7 @@ it('maps assistant message with tool calls', function (): void {
                 ['text' => 'I am Nyx'],
                 [
                     'functionCall' => [
+                        'id' => 'tool_1234',
                         'name' => 'search',
                         'args' => [
                             'query' => 'Laravel collection methods',
@@ -199,6 +200,7 @@ it('maps assistant message with tool calls with reasoning id', function (): void
                 ['text' => 'I am Nyx'],
                 [
                     'functionCall' => [
+                        'id' => 'tool_1234',
                         'name' => 'search',
                         'args' => [
                             'query' => 'Laravel collection methods',
@@ -234,6 +236,7 @@ it('maps tool result messages', function (): void {
             'parts' => [
                 [
                     'functionResponse' => [
+                        'id' => 'tool_1234',
                         'name' => 'search',
                         'response' => [
                             'name' => 'search',
@@ -244,6 +247,18 @@ it('maps tool result messages', function (): void {
             ],
         ]],
     ]);
+});
+
+it('sends no id for a call that came without one', function (): void {
+    $messageMap = new MessageMap(
+        messages: [
+            new AssistantMessage('', [new ToolCall('search', 'search', ['query' => 'prism'])]),
+            new ToolResultMessage([new ToolResult('search', 'search', ['query' => 'prism'], 'found')]),
+        ],
+    );
+
+    expect(data_get($messageMap(), 'contents.0.parts.0.functionCall'))->toBe(['name' => 'search', 'args' => ['query' => 'prism']])
+        ->and(data_get($messageMap(), 'contents.1.parts.0.functionResponse'))->not->toHaveKey('id');
 });
 
 it('maps system prompt', function (): void {
@@ -318,7 +333,7 @@ describe('content that is exactly "0"', function (): void {
         expect(data_get($mapped, 'contents.0.parts'))->toHaveCount(1);
         expect(data_get($mapped, 'contents.0.parts.0'))->not->toHaveKey('text');
         expect(data_get($mapped, 'contents.1.parts'))->toBe([
-            ['functionCall' => ['name' => 'search', 'args' => ['query' => 'prism']]],
+            ['functionCall' => ['id' => 'tool_1234', 'name' => 'search', 'args' => ['query' => 'prism']]],
         ]);
     });
 });
