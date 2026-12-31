@@ -256,6 +256,10 @@ Z's `prompt_tokens` includes the tokens it served from the cache, so Prism takes
 When streaming, Z sends usage on the last chunk alongside the finish reason and the final delta. Prism reads it from that chunk even when it also carries text or tool calls, and adds up every step of a tool loop.
 
 ## Limitations
+### Structured Output with Tools
+
+Passing tools to `Prism::structured()` throws a `PrismException`. Call the tools with `Prism::text()` first, then pass its answer to `Prism::structured()`.
+
 
 ### Media Types
 

@@ -69,3 +69,8 @@ $response = Prism::structured()
     ->withPrompt('What\'s the weather like and what should I wear?')
     ->asStructured();
 ```
+
+## Limitations
+### Tools
+
+Prism doesn't support tools with Perplexity. Passing `withTools()` to a text, streaming or structured request throws a `PrismException` before anything is sent.

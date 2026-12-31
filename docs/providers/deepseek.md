@@ -67,6 +67,10 @@ DeepSeek's `prompt_tokens` is the sum of its cache hits and cache misses, so Pri
 
 When DeepSeek reports `0` cache hits, `cacheReadInputTokens` is `0` rather than `null`, so you can tell "no cache hit" apart from "not reported".
 
+## Structured Output with Tools
+
+You can pass tools to `Prism::structured()`. DeepSeek accepts them in the same request as the structured output, so the model calls your tools and then answers with your schema. See [Combining Structured Output with Tools](/core-concepts/structured-output#combining-structured-output-with-tools).
+
 ## Limitations
 ### Embeddings
 

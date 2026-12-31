@@ -132,6 +132,8 @@ $response = Prism::text()
     ->asText();
 ```
 
+You can pass tools to `Prism::structured()` too. xAI accepts them in the same request as your schema. See [Combining Structured Output with Tools](/core-concepts/structured-output#combining-structured-output-with-tools).
+
 ### Model Parameters
 
 #### Temperature Control
