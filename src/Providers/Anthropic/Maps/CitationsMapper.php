@@ -37,6 +37,19 @@ class CitationsMapper
     }
 
     /**
+     * The API requires the position in the document, or the `encrypted_index`
+     * of a web source. Citations of another provider have neither, and the
+     * parts of a message that was stored as JSON are arrays.
+     */
+    public static function isReplayable(mixed $part): bool
+    {
+        return $part instanceof MessagePartWithCitations && collect($part->citations)->every(
+            fn (Citation $citation): bool => $citation->sourcePositionType instanceof CitationSourcePositionType
+                || isset($citation->additionalContent['encrypted_index'])
+        );
+    }
+
+    /**
      * Convert MessagePartWithCitations back to Anthropic API format
      *
      * @return array<string, mixed>

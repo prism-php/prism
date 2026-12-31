@@ -40,6 +40,19 @@ class CitationsMapper
     }
 
     /**
+     * The API requires the offsets of an annotation in the text. Citations of
+     * another provider don't have them, and the parts of a message that was
+     * stored as JSON are arrays.
+     */
+    public static function isReplayable(mixed $part): bool
+    {
+        return $part instanceof MessagePartWithCitations && collect($part->citations)->every(
+            fn (Citation $citation): bool => isset($citation->additionalContent['responseStartIndex'])
+                || ($citation->additionalContent['type'] ?? null) === 'file_path'
+        );
+    }
+
+    /**
      * @return array<string,mixed>
      */
     public static function mapToOpenAI(MessagePartWithCitations $messagePartWithCitations): array
