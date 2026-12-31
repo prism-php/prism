@@ -50,6 +50,56 @@ it('returns structured output', function (): void {
     expect($response->structured['coat_required'])->toBeBool();
 });
 
+it('keeps citations from the message parsed as structured output', function (): void {
+    $part = fn (string $text, array $annotations = []): array => [
+        'type' => 'output_text',
+        'text' => $text,
+        'annotations' => $annotations,
+    ];
+    $citation = fn (string $url): array => [
+        'type' => 'url_citation',
+        'url' => $url,
+        'title' => 'Source',
+        'start_index' => 0,
+        'end_index' => 8,
+    ];
+    $message = fn (array $content): array => [
+        'type' => 'message',
+        'role' => 'assistant',
+        'status' => 'completed',
+        'phase' => 'final_answer',
+        'content' => $content,
+    ];
+
+    Http::fake(['*/v1/responses' => Http::response([
+        'id' => 'resp_structured_citations',
+        'model' => 'gpt-4o',
+        'status' => 'completed',
+        'usage' => ['input_tokens' => 1, 'output_tokens' => 2],
+        'output' => [
+            $message([$part('Earlier answer', [$citation('https://example.test/earlier')])]),
+            $message([
+                $part('{"answer":"Correct"', [$citation('https://example.test/current')]),
+                $part('}'),
+            ]),
+        ],
+    ])])->preventStrayRequests();
+
+    $response = Prism::structured()
+        ->withSchema(new ObjectSchema('output', 'The answer', [new StringSchema('answer', 'Answer text')], ['answer']))
+        ->using(Provider::OpenAI, 'gpt-4o')
+        ->withPrompt('Return the answer with a source.')
+        ->asStructured();
+
+    expect($response->structured)->toBe(['answer' => 'Correct']);
+    expect($response->steps[0]->additionalContent)->toHaveKey('citations');
+
+    $citations = $response->steps[0]->additionalContent['citations'];
+    expect($citations)->toHaveCount(1);
+    expect($citations[0]->outputText)->toBe('{"answer":"Correct"');
+    expect($citations[0]->citations[0]->source)->toBe('https://example.test/current');
+});
+
 it('returns structured output using json mode', function (): void {
     FixtureResponse::fakeResponseSequence('v1/responses', 'openai/structured-json-mode');
 

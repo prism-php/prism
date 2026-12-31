@@ -55,18 +55,7 @@ class OutputItems
      */
     public static function text(array $output): string
     {
-        $messages = self::messages($output);
-
-        if ($messages === []) {
-            return self::unlabelledText($output);
-        }
-
-        $finalAnswers = array_filter($messages, self::isFinalAnswer(...));
-
-        return implode('', array_map(
-            self::messageText(...),
-            $finalAnswers === [] ? $messages : $finalAnswers
-        ));
+        return self::joinTextParts(self::textParts($output));
     }
 
     /**
@@ -77,15 +66,32 @@ class OutputItems
      */
     public static function finalMessageText(array $output): string
     {
+        return self::joinTextParts(self::textParts($output, finalMessageOnly: true));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $output
+     * @return iterable<array<string, mixed>>
+     */
+    public static function textParts(array $output, bool $finalMessageOnly = false): iterable
+    {
         $messages = self::messages($output);
 
         if ($messages === []) {
-            return self::unlabelledText($output);
+            $lastItem = Arr::last($output);
+            $messages = is_array($lastItem) ? [$lastItem] : [];
         }
 
-        $finalAnswer = Arr::last($messages, self::isFinalAnswer(...)) ?? Arr::last($messages);
+        $finalAnswers = array_filter($messages, self::isFinalAnswer(...));
+        $selected = $finalAnswers === [] ? $messages : $finalAnswers;
 
-        return is_array($finalAnswer) ? self::messageText($finalAnswer) : '';
+        foreach ($finalMessageOnly ? array_slice($selected, -1) : $selected as $message) {
+            foreach (self::contentParts($message) as $part) {
+                if (($part['type'] ?? null) === 'output_text') {
+                    yield $part;
+                }
+            }
+        }
     }
 
     /**
@@ -199,19 +205,6 @@ class OutputItems
     }
 
     /**
-     * Without any message item, fall back to the text content of the last
-     * output item (an item type Prism does not know yet).
-     *
-     * @param  array<array-key, mixed>  $output
-     */
-    protected static function unlabelledText(array $output): string
-    {
-        $lastItem = Arr::last($output);
-
-        return is_array($lastItem) ? self::messageText($lastItem) : '';
-    }
-
-    /**
      * @param  array<string, mixed>  $message
      */
     protected static function isFinalAnswer(array $message): bool
@@ -220,16 +213,14 @@ class OutputItems
     }
 
     /**
-     * @param  array<string, mixed>  $message
+     * @param  iterable<array<string, mixed>>  $parts
      */
-    protected static function messageText(array $message): string
+    protected static function joinTextParts(iterable $parts): string
     {
         $text = '';
 
-        foreach (self::contentParts($message) as $part) {
-            if (($part['type'] ?? null) === 'output_text') {
-                $text .= (string) ($part['text'] ?? '');
-            }
+        foreach ($parts as $part) {
+            $text .= (string) ($part['text'] ?? '');
         }
 
         return $text;
