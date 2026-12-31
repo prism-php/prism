@@ -60,6 +60,15 @@ class PrismException extends Exception
         );
     }
 
+    public static function handlerRunsTools(string $handler, string $method): self
+    {
+        return new self(sprintf(
+            '%s defines %s(), but GenerationLoop runs the tools and never calls it. Remove the method, and change how a tool runs in the tool itself.',
+            $handler,
+            $method,
+        ));
+    }
+
     public static function providerResponseError(
         string $message,
         ?int $httpStatus = null,

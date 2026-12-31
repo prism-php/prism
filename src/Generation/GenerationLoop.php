@@ -12,6 +12,7 @@ use Prism\Prism\Contracts\StreamStepHandler;
 use Prism\Prism\Contracts\StructuredStepHandler;
 use Prism\Prism\Contracts\TextStepHandler;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
@@ -35,10 +36,20 @@ class GenerationLoop
 {
     use CallsTools;
 
+    protected const TOOL_METHODS = [
+        'callTools',
+        'callToolsAndYieldEvents',
+        'executeToolsWithConcurrency',
+        'executeToolCall',
+        'resolveTool',
+    ];
+
     public function __construct(protected ?int $maxSteps = null) {}
 
     public function text(TextStepHandler $handler, TextRequest $request): TextResponse
     {
+        $this->ensureHandlerLeavesToolsToLoop($handler);
+
         $responseBuilder = new TextResponseBuilder;
 
         $this->drain($this->run(
@@ -66,6 +77,8 @@ class GenerationLoop
 
     public function structured(StructuredStepHandler $handler, StructuredRequest $request): StructuredResponse
     {
+        $this->ensureHandlerLeavesToolsToLoop($handler);
+
         $responseBuilder = new StructuredResponseBuilder;
 
         $this->drain($this->run(
@@ -97,7 +110,23 @@ class GenerationLoop
      */
     public function stream(StreamStepHandler $handler, TextRequest $request): Generator
     {
+        $this->ensureHandlerLeavesToolsToLoop($handler);
+
         return $this->run($request, $handler->step(...));
+    }
+
+    /**
+     * An override that blocks or fakes a tool would be skipped, and the real tool would run.
+     *
+     * @throws PrismException
+     */
+    protected function ensureHandlerLeavesToolsToLoop(TextStepHandler|StructuredStepHandler|StreamStepHandler $handler): void
+    {
+        foreach (self::TOOL_METHODS as $method) {
+            if (method_exists($handler, $method)) {
+                throw PrismException::handlerRunsTools($handler::class, $method);
+            }
+        }
     }
 
     /**
@@ -160,9 +189,17 @@ class GenerationLoop
     {
         return match ($result->continuation) {
             Continuation::Stop => false,
-            Continuation::Continue => $context->hasStepsLeft(),
+            Continuation::Continue => $context->hasStepsLeft() && ! $this->isWaitingForNothing($result),
             Continuation::ContinuePastLimit => ! $context->isPastLimit(),
         };
+    }
+
+    /**
+     * Without a tool result to add, the same request would be sent again until the step limit.
+     */
+    protected function isWaitingForNothing(StepResult $result): bool
+    {
+        return $result->finishReason === FinishReason::ToolCalls && $result->executableToolCalls === [];
     }
 
     /**

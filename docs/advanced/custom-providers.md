@@ -179,10 +179,12 @@ public function text(TextRequest $request): TextResponse
 
 After each step, the loop runs the tools, then adds the assistant message and the tool results to the request. Don't do either in your handler, or they'll happen twice. On the next step, `$request->messages()` already includes them.
 
+The loop throws a `PrismException` before the first request if your handler uses the `CallsTools` trait or defines one of its methods that run tools, such as `callTools()`. It would never call them, so an override that blocks a tool would have no effect.
+
 Three parts of the `StepResult` control what happens next:
 
 - `executableToolCalls` are the tool calls the loop runs. `toolCalls` are only recorded on the response. Leave a tool call out of `executableToolCalls` if the provider runs it, or if the response was cut off partway through its arguments.
-- `continuation` decides whether there's another step. `Continue` takes one if the request has steps left. `ContinuePastLimit` can also take one step beyond the limit, for providers that need a separate request to produce the final answer; `$context->isPastLimit()` tells you when you're on it. `Stop`, the default, ends the generation.
+- `continuation` decides whether there's another step. `Continue` takes one if the request has steps left, unless `finishReason` is `ToolCalls` and there was no tool for the loop to run. `ContinuePastLimit` can also take one step beyond the limit, for providers that need a separate request to produce the final answer; `$context->isPastLimit()` tells you when you're on it. `Stop`, the default, ends the generation.
 - `finishReason` must be `FinishReason::ToolCalls` when the model called a tool. That's what stops a tool forced with `withToolChoice()` from being forced again on the next step.
 
 ### Streaming

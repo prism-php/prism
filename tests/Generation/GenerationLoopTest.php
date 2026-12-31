@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Generation;
 
+use Closure;
 use Generator;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Contracts\Message;
@@ -12,12 +13,17 @@ use Prism\Prism\Contracts\TextStepHandler;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Enums\ToolChoice;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Generation\Continuation;
 use Prism\Prism\Generation\GenerationLoop;
 use Prism\Prism\Generation\StepContext;
 use Prism\Prism\Generation\StepResult;
+use Prism\Prism\Providers\Mistral\Handlers\Structured as MistralStructured;
+use Prism\Prism\Providers\OpenAI\Handlers\Stream as OpenAIStream;
+use Prism\Prism\Providers\OpenAI\Handlers\Text as OpenAIText;
+use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
@@ -25,6 +31,7 @@ use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\StreamStartEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Text\Request;
+use Prism\Prism\Text\Response;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\Usage;
@@ -182,6 +189,39 @@ it('continues a paused step without a tool result message', function (): void {
         ->and($handler->toolChoices[1])->toBe(ToolChoice::Any);
 });
 
+it('stops when a step ends in tool calls but has none to run', function (): void {
+    $hostedCall = new StepResult(
+        message: new AssistantMessage('Searched the web'),
+        finishReason: FinishReason::ToolCalls,
+        continuation: Continuation::Continue,
+        text: 'Searched the web',
+    );
+    $handler = new ScriptedTextHandler([$hostedCall, finalStep()]);
+
+    $response = (new GenerationLoop)->text($handler, loopRequest(3));
+
+    expect($handler->sentMessages)->toHaveCount(1)
+        ->and($response->text)->toBe('Searched the web');
+});
+
+it('sends one request when an OpenAI answer ends in a hosted web search', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'resp_1',
+        'model' => 'gpt-4o',
+        'status' => 'completed',
+        'usage' => ['input_tokens' => 1, 'output_tokens' => 2],
+        'output' => [
+            ['type' => 'message', 'role' => 'assistant', 'status' => 'completed', 'content' => [['type' => 'output_text', 'text' => 'Sunny.', 'annotations' => []]]],
+            ['type' => 'web_search_call', 'id' => 'ws_1', 'status' => 'completed', 'action' => ['type' => 'search', 'query' => 'weather']],
+        ],
+    ])])->preventStrayRequests();
+
+    $response = (new OpenAIText(Http::baseUrl('https://example.test')))->handle(loopRequest(3));
+
+    Http::assertSentCount(1);
+    expect($response->text)->toBe('Sunny.');
+});
+
 it('stops at the step limit after running the tools', function (): void {
     $handler = new ScriptedTextHandler([toolStep(), finalStep()]);
 
@@ -278,3 +318,48 @@ it('sends the next request only when the stream is read past the finished step',
 
     Http::assertSentCount(2);
 });
+
+it('refuses a handler that still overrides how tools run, before sending a request', function (Closure $generate, string $method): void {
+    Http::fake()->preventStrayRequests();
+
+    expect($generate)->toThrow(PrismException::class, "defines {$method}(), but GenerationLoop runs the tools");
+
+    Http::assertNothingSent();
+})->with([
+    'text' => [
+        fn (): Response => (new class(Http::baseUrl('https://example.test')) extends OpenAIText
+        {
+            protected function callTools(array $tools, array $toolCalls): array
+            {
+                return [];
+            }
+        })->handle(loopRequest(2)),
+        'callTools',
+    ],
+    'structured' => [
+        fn (): \Prism\Prism\Structured\Response => (new class(Http::baseUrl('https://example.test')) extends MistralStructured
+        {
+            protected function callTools(array $tools, array $toolCalls): array
+            {
+                return [];
+            }
+        })->handle(
+            Prism::structured()
+                ->using(Provider::Mistral, 'model')
+                ->withSchema(new ObjectSchema('answer', 'The answer', []))
+                ->withPrompt('What is the weather?')
+                ->toRequest()
+        ),
+        'callTools',
+    ],
+    'stream' => [
+        fn (): array => iterator_to_array((new class(Http::baseUrl('https://example.test')) extends OpenAIStream
+        {
+            protected function callToolsAndYieldEvents(array $tools, array $toolCalls, string $messageId, array &$toolResults): Generator
+            {
+                yield from [];
+            }
+        })->handle(loopRequest(2))),
+        'callToolsAndYieldEvents',
+    ],
+]);
