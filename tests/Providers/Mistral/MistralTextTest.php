@@ -512,3 +512,21 @@ function mistralWeatherToolCallCompletion(string $finishReason): array
         'usage' => ['prompt_tokens' => 10, 'total_tokens' => 15, 'completion_tokens' => 5],
     ];
 }
+
+it('sends one request when the answer reports tool calls but has none', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'answer-1',
+        'model' => 'mistral-small-latest',
+        'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 2],
+        'choices' => [['message' => ['role' => 'assistant', 'content' => 'Sunny.'], 'finish_reason' => 'tool_calls']],
+    ])])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::Mistral, 'mistral-small-latest')
+        ->withMaxSteps(3)
+        ->withPrompt('What is the weather?')
+        ->asText();
+
+    Http::assertSentCount(1);
+    expect($response->text)->toBe('Sunny.');
+});

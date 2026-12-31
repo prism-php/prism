@@ -60,10 +60,10 @@ class PrismException extends Exception
         );
     }
 
-    public static function handlerRunsTools(string $handler, string $method): self
+    public static function ignoredHandlerOverride(string $handler, string $method): self
     {
         return new self(sprintf(
-            '%s defines %s(), but GenerationLoop runs the tools and never calls it. Remove the method, and change how a tool runs in the tool itself.',
+            '%s defines %s(), but GenerationLoop runs the tools and never calls it. Remove the method. To block or change a tool, do it in the tool itself.',
             $handler,
             $method,
         ));

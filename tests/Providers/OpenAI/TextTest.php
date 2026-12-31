@@ -978,3 +978,26 @@ it('handles unknown finish reasons gracefully', function (): void {
     expect($response->text)->toBe('Some response');
     expect($response->finishReason)->toBe(FinishReason::Unknown);
 });
+
+it('sends one request when the answer ends in a hosted web search', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'resp_1',
+        'model' => 'gpt-4o',
+        'status' => 'completed',
+        'usage' => ['input_tokens' => 1, 'output_tokens' => 2],
+        'output' => [
+            ['type' => 'message', 'role' => 'assistant', 'status' => 'completed', 'content' => [['type' => 'output_text', 'text' => 'Sunny.', 'annotations' => []]]],
+            ['type' => 'web_search_call', 'id' => 'ws_1', 'status' => 'completed', 'action' => ['type' => 'search', 'query' => 'weather']],
+        ],
+    ])])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::OpenAI, 'gpt-4o')
+        ->withProviderTools([new ProviderTool('web_search')])
+        ->withMaxSteps(3)
+        ->withPrompt('What is the weather?')
+        ->asText();
+
+    Http::assertSentCount(1);
+    expect($response->text)->toBe('Sunny.');
+});

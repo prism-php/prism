@@ -36,19 +36,22 @@ class GenerationLoop
 {
     use CallsTools;
 
-    protected const TOOL_METHODS = [
+    protected const REPLACED_METHODS = [
         'callTools',
         'callToolsAndYieldEvents',
+        'groupToolCallsByConcurrency',
         'executeToolsWithConcurrency',
         'executeToolCall',
         'resolveTool',
+        'handleToolCalls',
+        'shouldContinue',
     ];
 
     public function __construct(protected ?int $maxSteps = null) {}
 
     public function text(TextStepHandler $handler, TextRequest $request): TextResponse
     {
-        $this->ensureHandlerLeavesToolsToLoop($handler);
+        $this->refuseIgnoredOverrides($handler);
 
         $responseBuilder = new TextResponseBuilder;
 
@@ -77,7 +80,7 @@ class GenerationLoop
 
     public function structured(StructuredStepHandler $handler, StructuredRequest $request): StructuredResponse
     {
-        $this->ensureHandlerLeavesToolsToLoop($handler);
+        $this->refuseIgnoredOverrides($handler);
 
         $responseBuilder = new StructuredResponseBuilder;
 
@@ -110,28 +113,29 @@ class GenerationLoop
      */
     public function stream(StreamStepHandler $handler, TextRequest $request): Generator
     {
-        $this->ensureHandlerLeavesToolsToLoop($handler);
+        $this->refuseIgnoredOverrides($handler);
 
         return $this->run($request, $handler->step(...));
     }
 
     /**
-     * An override that blocks or fakes a tool would be skipped, and the real tool would run.
-     *
      * @throws PrismException
      */
-    protected function ensureHandlerLeavesToolsToLoop(TextStepHandler|StructuredStepHandler|StreamStepHandler $handler): void
+    protected function refuseIgnoredOverrides(TextStepHandler|StructuredStepHandler|StreamStepHandler $handler): void
     {
-        foreach (self::TOOL_METHODS as $method) {
+        if (get_parent_class($handler) === false) {
+            return;
+        }
+
+        // Handlers used to run their own loop. An override that blocks a tool there is never called now, so the tool would run.
+        foreach (self::REPLACED_METHODS as $method) {
             if (method_exists($handler, $method)) {
-                throw PrismException::handlerRunsTools($handler::class, $method);
+                throw PrismException::ignoredHandlerOverride($handler::class, $method);
             }
         }
     }
 
     /**
-     * `yield from` would repeat keys, and iterator_to_array() would then drop events.
-     *
      * @template TRequest of TextRequest|StructuredRequest
      *
      * @param  TRequest  $request
@@ -150,6 +154,7 @@ class GenerationLoop
             $result = $takeStep($request, $context);
 
             if ($result instanceof Generator) {
+                // `yield from` would repeat keys, and iterator_to_array() would then drop events.
                 foreach ($this->withStartEvents($result, $streamStarted) as $event) {
                     yield $event;
                 }
@@ -189,17 +194,9 @@ class GenerationLoop
     {
         return match ($result->continuation) {
             Continuation::Stop => false,
-            Continuation::Continue => $context->hasStepsLeft() && ! $this->isWaitingForNothing($result),
+            Continuation::Continue => $context->hasStepsLeft(),
             Continuation::ContinuePastLimit => ! $context->isPastLimit(),
         };
-    }
-
-    /**
-     * Without a tool result to add, the same request would be sent again until the step limit.
-     */
-    protected function isWaitingForNothing(StepResult $result): bool
-    {
-        return $result->finishReason === FinishReason::ToolCalls && $result->executableToolCalls === [];
     }
 
     /**

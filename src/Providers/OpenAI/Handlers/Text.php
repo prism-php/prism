@@ -91,7 +91,7 @@ class Text implements TextStepHandler
                 ],
             ),
             finishReason: $finishReason,
-            continuation: $finishReason === FinishReason::ToolCalls ? Continuation::Continue : Continuation::Stop,
+            continuation: $toolCallsWithReasoning === [] ? Continuation::Stop : Continuation::Continue,
             text: OutputItems::text($output),
             toolCalls: ToolCallMap::map($functionCalls),
             executableToolCalls: $toolCallsWithReasoning,

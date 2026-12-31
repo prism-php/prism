@@ -189,39 +189,6 @@ it('continues a paused step without a tool result message', function (): void {
         ->and($handler->toolChoices[1])->toBe(ToolChoice::Any);
 });
 
-it('stops when a step ends in tool calls but has none to run', function (): void {
-    $hostedCall = new StepResult(
-        message: new AssistantMessage('Searched the web'),
-        finishReason: FinishReason::ToolCalls,
-        continuation: Continuation::Continue,
-        text: 'Searched the web',
-    );
-    $handler = new ScriptedTextHandler([$hostedCall, finalStep()]);
-
-    $response = (new GenerationLoop)->text($handler, loopRequest(3));
-
-    expect($handler->sentMessages)->toHaveCount(1)
-        ->and($response->text)->toBe('Searched the web');
-});
-
-it('sends one request when an OpenAI answer ends in a hosted web search', function (): void {
-    Http::fake(['*' => Http::response([
-        'id' => 'resp_1',
-        'model' => 'gpt-4o',
-        'status' => 'completed',
-        'usage' => ['input_tokens' => 1, 'output_tokens' => 2],
-        'output' => [
-            ['type' => 'message', 'role' => 'assistant', 'status' => 'completed', 'content' => [['type' => 'output_text', 'text' => 'Sunny.', 'annotations' => []]]],
-            ['type' => 'web_search_call', 'id' => 'ws_1', 'status' => 'completed', 'action' => ['type' => 'search', 'query' => 'weather']],
-        ],
-    ])])->preventStrayRequests();
-
-    $response = (new OpenAIText(Http::baseUrl('https://example.test')))->handle(loopRequest(3));
-
-    Http::assertSentCount(1);
-    expect($response->text)->toBe('Sunny.');
-});
-
 it('stops at the step limit after running the tools', function (): void {
     $handler = new ScriptedTextHandler([toolStep(), finalStep()]);
 
@@ -362,4 +329,31 @@ it('refuses a handler that still overrides how tools run, before sending a reque
         })->handle(loopRequest(2))),
         'callToolsAndYieldEvents',
     ],
+    'a method of the old loop' => [
+        fn (): Response => (new class(Http::baseUrl('https://example.test')) extends OpenAIText
+        {
+            protected function handleToolCalls(): never
+            {
+                throw new PrismException('Tools are not allowed');
+            }
+        })->handle(loopRequest(2)),
+        'handleToolCalls',
+    ],
 ]);
+
+it('accepts a handler of its own with a helper named like a replaced method', function (): void {
+    $handler = new class implements TextStepHandler
+    {
+        public function step(Request $request, StepContext $context): StepResult
+        {
+            return $this->resolveTool();
+        }
+
+        private function resolveTool(): StepResult
+        {
+            return finalStep();
+        }
+    };
+
+    expect((new GenerationLoop)->text($handler, loopRequest(1))->text)->toBe('It is sunny.');
+});

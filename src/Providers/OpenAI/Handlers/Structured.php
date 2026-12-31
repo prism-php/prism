@@ -75,12 +75,12 @@ class Structured implements StructuredStepHandler
 
         /** @var array<array-key, mixed> $output */
         $output = data_get($data, 'output', []);
-        $endedInToolCalls = $finishReason === FinishReason::ToolCalls;
-        $text = $endedInToolCalls ? OutputItems::text($output) : OutputItems::finalMessageText($output);
-        $replayContent = OutputItems::replayContent($output, $finishReason);
-        $toolCalls = $endedInToolCalls
+        $toolCalls = $finishReason === FinishReason::ToolCalls
             ? ToolCallMap::map($this->extractFunctionCalls($data), $this->extractReasoningOutput($data))
             : [];
+        $endedInToolCalls = $toolCalls !== [];
+        $text = $endedInToolCalls ? OutputItems::text($output) : OutputItems::finalMessageText($output);
+        $replayContent = OutputItems::replayContent($output, $finishReason);
 
         return new StepResult(
             message: new AssistantMessage(OutputItems::text($output), $toolCalls, $replayContent),
