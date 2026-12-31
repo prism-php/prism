@@ -358,6 +358,7 @@ class Stream implements StreamStepHandler
                     'model' => $request->model(),
                     'messages' => (new MessageMap($request->messages(), $request->systemPrompts()))(),
                     'stream' => true,
+                    'stream_options' => ['include_usage' => true],
                     'max_tokens' => $request->maxTokens() ?? 2048,
                 ], Arr::whereNotNull([
                     'temperature' => $request->temperature(),

@@ -821,6 +821,14 @@ describe('usage snapshots', function (): void {
             ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop);
     });
 
+    it('asks xAI to send usage in the stream', function (): void {
+        Http::fake(['*' => Http::response("data: [DONE]\n\n", 200, ['Content-Type' => 'text/event-stream'])])->preventStrayRequests();
+
+        iterator_to_array(Prism::text()->using('xai', 'grok-4')->withPrompt('Hi')->asStream(), false);
+
+        Http::assertSent(fn (Request $request): bool => $request['stream_options'] === ['include_usage' => true]);
+    });
+
     it('keeps the latest cumulative usage snapshot instead of adding them up', function (): void {
         Http::fake([
             '*' => Http::response(xaiGatingSse(
