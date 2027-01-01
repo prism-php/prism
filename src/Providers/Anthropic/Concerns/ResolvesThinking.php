@@ -27,7 +27,7 @@ trait ResolvesThinking
         if ($request->providerOptions('thinking.enabled') === true) {
             return [
                 'type' => 'enabled',
-                'budget_tokens' => static::thinkingBudget($thinking['budgetTokens'] ?? null),
+                'budget_tokens' => static::thinkingBudget($thinking['budgetTokens'] ?? $thinking['budget_tokens'] ?? null),
             ];
         }
 
@@ -53,8 +53,8 @@ trait ResolvesThinking
 
     protected static function thinkingBudget(mixed $budgetTokens): int
     {
-        return is_int($budgetTokens)
-            ? $budgetTokens
-            : (int) config('prism.anthropic.default_thinking_budget', 1024);
+        return is_numeric($budgetTokens)
+            ? (int) $budgetTokens
+            : (int) config('prism.providers.anthropic.default_thinking_budget', 1024);
     }
 }

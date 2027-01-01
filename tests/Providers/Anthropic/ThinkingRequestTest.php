@@ -33,6 +33,8 @@ dataset('anthropic thinking options', [
     'type wins over the legacy flag' => [['enabled' => true, 'type' => 'adaptive'], ['type' => 'adaptive']],
     'legacy flag' => [['enabled' => true], ['type' => 'enabled', 'budget_tokens' => 1024]],
     'legacy flag with budget' => [['enabled' => true, 'budgetTokens' => 3000], ['type' => 'enabled', 'budget_tokens' => 3000]],
+    'legacy flag with the API budget field' => [['enabled' => true, 'budget_tokens' => 3000], ['type' => 'enabled', 'budget_tokens' => 3000]],
+    'budget as a string' => [['enabled' => true, 'budgetTokens' => '3000'], ['type' => 'enabled', 'budget_tokens' => 3000]],
 ]);
 
 it('sends the thinking configuration for text requests', function (array $thinking, array $expected): void {
@@ -78,3 +80,18 @@ it('streams the passthrough thinking configuration', function (): void {
     Http::assertSent(fn (Request $request): bool => $request->data()['thinking'] === ['type' => 'between_tools']
         && $request->data()['output_config'] === ['effort' => 'high']);
 });
+
+it('uses the default thinking budget of the provider config', function (array $thinking): void {
+    // A value from the environment is a string
+    config()->set('prism.providers.anthropic.default_thinking_budget', '4096');
+
+    $request = Prism::text()
+        ->using('anthropic', 'claude-sonnet-4-5')
+        ->withPrompt('Hello')
+        ->withProviderOptions(['thinking' => $thinking]);
+
+    expect(Text::buildHttpRequestPayload($request->toRequest())['thinking'])->toBe(['type' => 'enabled', 'budget_tokens' => 4096]);
+})->with([
+    'legacy flag' => [['enabled' => true]],
+    'type enabled' => [['type' => 'enabled']],
+]);
