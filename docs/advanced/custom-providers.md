@@ -181,6 +181,8 @@ After each step, the loop runs the tools, then adds the assistant message and th
 
 If you extend one of Prism's handlers, the loop throws a `PrismException` before the first request when your class overrides a method the loop has replaced, such as `callTools()`, `handleToolCalls()` or `addStep()`. The loop would never call it, so an override that blocks a tool would have no effect. Block or change a tool inside the tool itself.
 
+You can override `handle()`, but it runs once per generation, before the first step. Put work that belongs to every step, such as a budget check, in `step()`.
+
 Three parts of the `StepResult` control what happens next:
 
 - `executableToolCalls` are the tool calls the loop runs. `toolCalls` are only recorded on the response. Leave a tool call out of `executableToolCalls` if the provider runs it, or if the response was cut off partway through its arguments.
