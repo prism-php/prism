@@ -6,9 +6,13 @@ namespace Prism\Prism\Providers\OpenRouter\Handlers;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
-use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Contracts\StructuredStepHandler;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismStructuredDecodingException;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\OpenRouter\Concerns\BuildsRequestOptions;
 use Prism\Prism\Providers\OpenRouter\Concerns\ExtractsReasoning;
 use Prism\Prism\Providers\OpenRouter\Concerns\MapsFinishReason;
@@ -18,39 +22,61 @@ use Prism\Prism\Providers\OpenRouter\Maps\MessageMap;
 use Prism\Prism\Providers\OpenRouter\Maps\ToolCallMap;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
-use Prism\Prism\Structured\ResponseBuilder;
-use Prism\Prism\Structured\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
-use Prism\Prism\ValueObjects\ToolResult;
 
-class Structured
+class Structured implements StructuredStepHandler
 {
     use BuildsRequestOptions;
-    use CallsTools;
     use ExtractsReasoning;
     use MapsFinishReason;
     use MapsUsage;
     use ValidatesResponses;
 
-    protected ResponseBuilder $responseBuilder;
+    /** @var array<string, mixed> */
+    protected array $lastResponse = [];
 
-    public function __construct(protected PendingRequest $client)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client) {}
 
     public function handle(Request $request): StructuredResponse
+    {
+        try {
+            return (new GenerationLoop)->structured($this, $request);
+        } catch (PrismStructuredDecodingException $e) {
+            throw $this->withResponseContext($e, $this->lastResponse);
+        }
+    }
+
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
         $data = $this->sendRequest($request);
 
         $this->validateResponse($data);
 
-        return match ($this->mapFinishReason($data)) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
-            default => $this->handleStop($data, $request),
-        };
+        $this->lastResponse = $data;
+
+        $finishReason = $this->mapFinishReason($data);
+        $text = data_get($data, 'choices.0.message.content') ?? '';
+        $toolCalls = ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', []));
+        $executableToolCalls = $finishReason === FinishReason::ToolCalls ? $toolCalls : [];
+        $reasoning = $this->extractReasoning($data);
+
+        return new StepResult(
+            message: new AssistantMessage($text, $executableToolCalls, $reasoning),
+            finishReason: $finishReason,
+            continuation: $executableToolCalls === [] ? Continuation::Stop : Continuation::Continue,
+            text: $text,
+            toolCalls: $toolCalls,
+            executableToolCalls: $executableToolCalls,
+            usage: $this->mapUsage((array) data_get($data, 'usage', [])),
+            meta: new Meta(
+                id: data_get($data, 'id', ''),
+                model: data_get($data, 'model', $request->model()),
+            ),
+            additionalContent: $reasoning,
+            raw: $data,
+        );
     }
 
     /**
@@ -86,76 +112,15 @@ class Structured
     /**
      * @param  array<string, mixed>  $data
      */
-    protected function handleToolCalls(array $data, Request $request): StructuredResponse
+    protected function withResponseContext(PrismStructuredDecodingException $e, array $data): PrismStructuredDecodingException
     {
-        $toolCalls = ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', []));
+        $context = sprintf(
+            "\nModel: %s\nFinish reason: %s\nRaw choices: %s",
+            data_get($data, 'model', 'unknown'),
+            data_get($data, 'choices.0.finish_reason', 'unknown'),
+            json_encode(data_get($data, 'choices'), JSON_PRETTY_PRINT)
+        );
 
-        $toolResults = $this->callTools($request->tools(), $toolCalls);
-
-        $this->addStep($data, $request, $toolResults);
-
-        $request = $request->addMessage(new AssistantMessage(
-            data_get($data, 'choices.0.message.content') ?? '',
-            $toolCalls,
-            $this->extractReasoning($data),
-        ));
-        $request = $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        if ($this->shouldContinue($request)) {
-            return $this->handle($request);
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleStop(array $data, Request $request): StructuredResponse
-    {
-        $this->addStep($data, $request);
-
-        try {
-            return $this->responseBuilder->toResponse();
-        } catch (PrismStructuredDecodingException $e) {
-            $context = sprintf(
-                "\nModel: %s\nFinish reason: %s\nRaw choices: %s",
-                data_get($data, 'model', 'unknown'),
-                data_get($data, 'choices.0.finish_reason', 'unknown'),
-                json_encode(data_get($data, 'choices'), JSON_PRETTY_PRINT)
-            );
-
-            throw new PrismStructuredDecodingException($e->getMessage().$context);
-        }
-    }
-
-    protected function shouldContinue(Request $request): bool
-    {
-        return $this->responseBuilder->steps->count() < $request->maxSteps();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @param  array<int, ToolResult>  $toolResults
-     */
-    protected function addStep(array $data, Request $request, array $toolResults = []): void
-    {
-        $this->responseBuilder->addStep(new Step(
-            text: data_get($data, 'choices.0.message.content') ?? '',
-            finishReason: $this->mapFinishReason($data),
-            usage: $this->mapUsage((array) data_get($data, 'usage', [])),
-            meta: new Meta(
-                id: data_get($data, 'id', ''),
-                model: data_get($data, 'model', $request->model()),
-            ),
-            messages: $request->messages(),
-            systemPrompts: $request->systemPrompts(),
-            additionalContent: $this->extractReasoning($data),
-            toolCalls: ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])),
-            providerToolCalls: [],
-            toolResults: $toolResults,
-            raw: $data,
-        ));
+        return new PrismStructuredDecodingException($e->getMessage().$context);
     }
 }

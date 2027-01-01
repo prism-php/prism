@@ -10,29 +10,27 @@ use Prism\Prism\Exceptions\PrismException;
 
 trait HandlesHttpRequests
 {
-    protected Response $httpResponse;
-
     /**
      * @return array<string, mixed>
      */
     abstract public static function buildHttpRequestPayload(PrismRequest $request): array;
 
-    protected function sendRequest(): void
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    protected function sendRequest(array $payload): Response
     {
         /** @var Response $response */
-        $response = $this->client->post(
-            'messages',
-            static::buildHttpRequestPayload($this->request)
-        );
+        $response = $this->client->post('messages', $payload);
 
-        $this->httpResponse = $response;
+        $this->handleResponseErrors($response);
 
-        $this->handleResponseErrors();
+        return $response;
     }
 
-    protected function handleResponseErrors(): void
+    protected function handleResponseErrors(Response $response): void
     {
-        $data = $this->httpResponse->json();
+        $data = $response->json();
 
         if (data_get($data, 'type') === 'error') {
             throw PrismException::providerResponseError(vsprintf(

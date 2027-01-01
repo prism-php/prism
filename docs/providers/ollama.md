@@ -75,6 +75,12 @@ Ollama doesn't have native JSON mode or structured output like some providers, P
 - We automatically append instructions to your prompt that guide the model to output valid JSON matching your schema
 - If the response isn't valid JSON, Prism will raise a PrismException
 
+### Structured Output with Tools
+
+Ollama models answer right away when a schema is set, without calling your tools. When you pass tools to `Prism::structured()`, Prism works in two stages: it lets the model call your tools first, then sends a separate request with your schema to get the structured answer. That can take one more request than the same prompt on a provider that accepts both, and `$response->usage` includes it.
+
+See [Combining Structured Output with Tools](/core-concepts/structured-output#combining-structured-output-with-tools).
+
 ## Limitations
 ### Image URL
 

@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Providers\Gemini;
 
+use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 use Tests\Fixtures\FixtureResponse;
 
 beforeEach(function (): void {
@@ -155,5 +159,42 @@ describe('Structured output with tools for Gemini', function (): void {
 
         // Verify only one step (no tool execution needed)
         expect($response->steps)->toHaveCount(1);
+    });
+
+    it('matches each result to its own call when one tool is called twice', function (): void {
+        Http::fake([
+            '*' => Http::sequence()
+                ->push(['candidates' => [['content' => ['parts' => [
+                    ['functionCall' => ['name' => 'get_weather', 'args' => ['city' => 'Detroit']]],
+                    ['functionCall' => ['name' => 'get_weather', 'args' => ['city' => 'Chicago']]],
+                ]], 'finishReason' => 'STOP']]])
+                ->push(['candidates' => [['content' => ['parts' => [['text' => '{"summary":"Both are sunny."}']]], 'finishReason' => 'STOP']]]),
+        ])->preventStrayRequests();
+
+        $response = Prism::structured()
+            ->using(Provider::Gemini, 'gemini-2.5-flash')
+            ->withSchema(new ObjectSchema('weather', 'The weather', [new StringSchema('summary', 'A summary')], ['summary']))
+            ->withTools([
+                (new Tool)
+                    ->as('get_weather')
+                    ->for('Get the weather for a city')
+                    ->withStringParameter('city', 'The city')
+                    ->using(fn (string $city): string => "Sunny in {$city}"),
+            ])
+            ->withMaxSteps(2)
+            ->withPrompt('What is the weather in Detroit and Chicago?')
+            ->asStructured();
+
+        $step = $response->steps->first();
+        $callIds = collect($step->toolCalls)->mapWithKeys(fn (ToolCall $toolCall): array => [$toolCall->arguments()['city'] => $toolCall->id])->all();
+        $resultsById = collect($step->toolResults)->mapWithKeys(fn (ToolResult $toolResult): array => [$toolResult->toolCallId => $toolResult->result])->all();
+        $replayedCalls = collect($step->messages)->first(fn (mixed $message): bool => $message instanceof AssistantMessage)->toolCalls;
+
+        expect($resultsById)->toBe([
+            $callIds['Detroit'] => 'Sunny in Detroit',
+            $callIds['Chicago'] => 'Sunny in Chicago',
+        ])
+            ->and($resultsById)->toHaveCount(2)
+            ->and(collect($replayedCalls)->pluck('id')->all())->toBe(array_values($callIds));
     });
 });

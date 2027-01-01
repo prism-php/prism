@@ -148,13 +148,11 @@ class MessageMap
     }
 
     /**
-     * Gemini pairs a function response with its call by this id. A call that came
-     * without one has the function name as its id, which says nothing about the pair.
-     *
      * @return array{id?: string}
      */
     protected function mapCallId(string $id, string $name): array
     {
+        // Conversations stored by older versions have the function name as the id, which can't pair two calls to one function.
         return $id === '' || $id === $name ? [] : ['id' => $id];
     }
 

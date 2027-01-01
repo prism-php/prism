@@ -8,10 +8,14 @@ use Generator;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
-use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Contracts\StreamStepHandler;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\Gemini\Concerns\MapsUsage;
 use Prism\Prism\Providers\Gemini\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Gemini\Maps\MessageMap;
@@ -19,9 +23,6 @@ use Prism\Prism\Providers\Gemini\Maps\ToolConfigMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
-use Prism\Prism\Streaming\Events\StepFinishEvent;
-use Prism\Prism\Streaming\Events\StepStartEvent;
-use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\StreamStartEvent;
 use Prism\Prism\Streaming\Events\TextCompleteEvent;
@@ -34,15 +35,14 @@ use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\Usage;
 use Psr\Http\Message\StreamInterface;
 use Throwable;
 
-class Stream
+class Stream implements StreamStepHandler
 {
-    use CallsTools, MapsUsage;
+    use MapsUsage;
 
     protected StreamState $state;
 
@@ -62,25 +62,32 @@ class Stream
      */
     public function handle(Request $request): Generator
     {
-        $this->state->reset();
-        $this->currentThoughtSignature = null;
-        $response = $this->sendRequest($request);
-
-        yield from $this->processStream($response, $request);
-    }
-
-    /**
-     * @return Generator<StreamEvent>
-     */
-    protected function processStream(Response $response, Request $request, int $depth = 0): Generator
-    {
-        // Prevent infinite recursion with tool calls
-        if ($depth >= $request->maxSteps()) {
+        if ($request->maxSteps() < 1) {
             throw new PrismException('Maximum tool call chain depth exceeded');
         }
 
-        $stepFinishReason = null;
+        return (new GenerationLoop)->stream($this, $request);
+    }
+
+    /**
+     * @return Generator<int, StreamEvent, mixed, StepResult>
+     */
+    #[\Override]
+    public function step(Request $request, StepContext $context): Generator
+    {
+        // reset() keeps the thoughts, which add up across steps but must not carry over to the next request
+        if ($context->number === 1) {
+            $this->state = new StreamState;
+        }
+
+        $this->state->reset()->withMessageId(EventID::generate());
+        $this->currentThoughtSignature = null;
         $this->stepUsage = null;
+
+        $response = $this->sendRequest($request);
+
+        $finishReason = FinishReason::Stop;
+        $started = false;
 
         while (! $response->getBody()->eof()) {
             $data = $this->parseNextDataLine($response->getBody());
@@ -95,9 +102,8 @@ class Stream
                 error_log('Gemini Stream Data: '.json_encode($data, JSON_PRETTY_PRINT));
             }
 
-            // Emit stream start event once
-            if ($this->state->shouldEmitStreamStart()) {
-                $this->state->withMessageId(EventID::generate());
+            if (! $started) {
+                $started = true;
 
                 yield new StreamStartEvent(
                     id: EventID::generate(),
@@ -105,24 +111,13 @@ class Stream
                     model: data_get($data, 'modelVersion', 'unknown'),
                     provider: 'gemini'
                 );
-                $this->state->markStreamStarted();
-            }
-
-            // Emit step start event once per step
-            if ($this->state->shouldEmitStepStart()) {
-                $this->state->markStepStarted();
-
-                yield new StepStartEvent(
-                    id: EventID::generate(),
-                    timestamp: time()
-                );
             }
 
             // A failure after the response started comes as an error chunk, and the stream ends there
             if (isset($data['error'])) {
                 yield from $this->completeOpenBlocks();
 
-                $stepFinishReason = FinishReason::Error;
+                $finishReason = FinishReason::Error;
 
                 yield new ErrorEvent(
                     id: EventID::generate(),
@@ -166,18 +161,14 @@ class Stream
                 // Check if this is the final part of the tool calls
                 $chunkFinishReason = $this->mapFinishReason($data);
 
-                if ($chunkFinishReason === FinishReason::ToolCalls) {
-                    $this->drainStepUsage($response);
-                    $this->recordStepUsage();
-
-                    yield from $this->handleToolCalls($request, $depth, $data);
-
-                    return;
+                if ($chunkFinishReason !== FinishReason::Unknown) {
+                    $finishReason = $chunkFinishReason;
                 }
 
-                if ($chunkFinishReason !== FinishReason::Unknown) {
-                    $stepFinishReason = $chunkFinishReason;
-                    $this->state->withFinishReason($chunkFinishReason);
+                if ($chunkFinishReason === FinishReason::ToolCalls) {
+                    $this->drainStepUsage($response);
+
+                    break;
                 }
 
                 continue;
@@ -185,13 +176,12 @@ class Stream
 
             yield from $this->processContentParts($data);
 
-            $finishReason = $this->mapFinishReason($data);
+            $chunkFinishReason = $this->mapFinishReason($data);
 
-            if ($finishReason !== FinishReason::Unknown) {
+            if ($chunkFinishReason !== FinishReason::Unknown) {
                 yield from $this->completeOpenBlocks();
 
-                $this->state->withFinishReason($finishReason);
-                $stepFinishReason = $finishReason;
+                $finishReason = $chunkFinishReason;
                 $this->state->withMetadata([
                     'grounding_metadata' => $this->extractGroundingMetadata($data),
                 ]);
@@ -200,26 +190,20 @@ class Stream
 
         yield from $this->completeOpenBlocks();
 
-        $this->recordStepUsage();
+        $endedInToolCalls = $finishReason === FinishReason::ToolCalls;
+        $toolCalls = $endedInToolCalls ? array_values(array_map($this->mapToolCall(...), $this->state->toolCalls())) : [];
 
-        if ($this->state->hasToolCalls() && $stepFinishReason === FinishReason::ToolCalls) {
-            yield from $this->handleToolCalls($request, $depth);
-
-            return;
-        }
-
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
-
-        // Emit step finish before stream end
-        $this->state->markStepFinished();
-        yield new StepFinishEvent(
-            id: EventID::generate(),
-            timestamp: time(),
+        return new StepResult(
+            message: new AssistantMessage($this->state->currentText(), $toolCalls),
+            finishReason: $finishReason,
+            continuation: $endedInToolCalls ? Continuation::Continue : Continuation::Stop,
+            text: $this->state->currentText(),
+            toolCalls: $toolCalls,
+            executableToolCalls: $toolCalls,
             usage: $this->stepUsage,
-            finishReason: $this->state->finishReason(),
+            messageId: $this->state->messageId(),
+            streamEndContent: $this->streamEndContent(),
         );
-
-        yield $this->emitStreamEndEvent();
     }
 
     /**
@@ -329,18 +313,15 @@ class Stream
         $this->state->withReasoningId('');
     }
 
-    protected function emitStreamEndEvent(): StreamEndEvent
+    /**
+     * @return array<string, mixed>
+     */
+    protected function streamEndContent(): array
     {
-        return new StreamEndEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            finishReason: $this->state->finishReason() ?? FinishReason::Stop,
-            usage: $this->state->usage() ?? new Usage(0, 0),
-            additionalContent: Arr::whereNotNull([
-                'grounding_metadata' => $this->state->metadata()['grounding_metadata'] ?? null,
-                'thoughtSummaries' => $this->state->thinkingSummaries() === [] ? null : $this->state->thinkingSummaries(),
-            ])
-        );
+        return Arr::whereNotNull([
+            'grounding_metadata' => $this->state->metadata()['grounding_metadata'] ?? null,
+            'thoughtSummaries' => $this->state->thinkingSummaries() === [] ? null : $this->state->thinkingSummaries(),
+        ]);
     }
 
     /**
@@ -396,50 +377,6 @@ class Stream
         }
 
         return $toolCalls;
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @return Generator<StreamEvent>
-     */
-    protected function handleToolCalls(
-        Request $request,
-        int $depth,
-        array $data = []
-    ): Generator {
-        $mappedToolCalls = [];
-
-        // Convert tool calls to ToolCall objects
-        foreach ($this->state->toolCalls() as $toolCallData) {
-            $mappedToolCalls[] = $this->mapToolCall($toolCallData);
-        }
-
-        // Execute tools and emit results
-        $toolResults = [];
-        yield from $this->callToolsAndYieldEvents($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults);
-
-        $this->state->withFinishReason(FinishReason::ToolCalls);
-        $this->state->markStepFinished();
-        yield new StepFinishEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            usage: $this->stepUsage,
-            finishReason: FinishReason::ToolCalls,
-        );
-
-        $request->addMessage(new AssistantMessage($this->state->currentText(), $mappedToolCalls));
-        $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        $depth++;
-        if ($depth < $request->maxSteps()) {
-            $this->state->reset()->withMessageId(EventID::generate());
-            $this->currentThoughtSignature = null;
-            $nextResponse = $this->sendRequest($request);
-            yield from $this->processStream($nextResponse, $request, $depth);
-        } else {
-            yield $this->emitStreamEndEvent();
-        }
     }
 
     /**
@@ -502,13 +439,6 @@ class Stream
             if ($data !== null) {
                 $this->captureStepUsage($data);
             }
-        }
-    }
-
-    protected function recordStepUsage(): void
-    {
-        if ($this->stepUsage instanceof Usage) {
-            $this->state->addUsage($this->stepUsage);
         }
     }
 

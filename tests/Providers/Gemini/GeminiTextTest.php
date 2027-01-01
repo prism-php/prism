@@ -25,6 +25,8 @@ use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ProviderTool;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 use Tests\Fixtures\FixtureResponse;
 
 beforeEach(function (): void {
@@ -920,4 +922,40 @@ it('reports a blocked prompt as ContentFilter', function (): void {
 
     expect($response->finishReason)->toBe(FinishReason::ContentFilter);
     expect($response->text)->toBe('');
+});
+
+it('matches each result to its own call when one tool is called twice', function (): void {
+    Http::fake([
+        '*' => Http::sequence()
+            ->push(['candidates' => [['content' => ['parts' => [
+                ['functionCall' => ['name' => 'get_weather', 'args' => ['city' => 'Detroit']]],
+                ['functionCall' => ['name' => 'get_weather', 'args' => ['city' => 'Chicago']]],
+            ]], 'finishReason' => 'STOP']]])
+            ->push(['candidates' => [['content' => ['parts' => [['text' => 'Both are sunny.']]], 'finishReason' => 'STOP']]]),
+    ])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::Gemini, 'gemini-2.5-flash')
+        ->withTools([
+            (new Tool)
+                ->as('get_weather')
+                ->for('Get the weather for a city')
+                ->withStringParameter('city', 'The city')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withMaxSteps(2)
+        ->withPrompt('What is the weather in Detroit and Chicago?')
+        ->asText();
+
+    $step = $response->steps->first();
+    $callIds = collect($step->toolCalls)->mapWithKeys(fn (ToolCall $toolCall): array => [$toolCall->arguments()['city'] => $toolCall->id])->all();
+    $resultsById = collect($step->toolResults)->mapWithKeys(fn (ToolResult $toolResult): array => [$toolResult->toolCallId => $toolResult->result])->all();
+    $replayedCalls = $response->messages->first(fn (mixed $message): bool => $message instanceof AssistantMessage)->toolCalls;
+
+    expect($resultsById)->toBe([
+        $callIds['Detroit'] => 'Sunny in Detroit',
+        $callIds['Chicago'] => 'Sunny in Chicago',
+    ])
+        ->and($resultsById)->toHaveCount(2)
+        ->and(collect($replayedCalls)->pluck('id')->all())->toBe(array_values($callIds));
 });

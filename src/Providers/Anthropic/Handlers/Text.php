@@ -6,11 +6,13 @@ namespace Prism\Prism\Providers\Anthropic\Handlers;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Collection;
 use InvalidArgumentException;
-use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Contracts\PrismRequest;
-use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Contracts\TextStepHandler;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
+use Prism\Prism\Providers\Anthropic\Concerns\DeterminesContinuation;
 use Prism\Prism\Providers\Anthropic\Concerns\ExtractsAdditionalContent;
 use Prism\Prism\Providers\Anthropic\Concerns\ExtractsProviderToolCalls;
 use Prism\Prism\Providers\Anthropic\Concerns\ExtractsText;
@@ -23,43 +25,56 @@ use Prism\Prism\Providers\Anthropic\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Anthropic\Maps\ToolMap;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response;
-use Prism\Prism\Text\ResponseBuilder;
-use Prism\Prism\Text\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ProviderTool;
-use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\ValueObjects\Usage;
 
-class Text
+class Text implements TextStepHandler
 {
-    use CallsTools, ExtractsAdditionalContent, ExtractsProviderToolCalls, ExtractsText, HandlesHttpRequests, ProcessesRateLimits, ResolvesThinking;
+    use DeterminesContinuation, ExtractsAdditionalContent, ExtractsProviderToolCalls, ExtractsText, HandlesHttpRequests, ProcessesRateLimits, ResolvesThinking;
 
-    protected Response $tempResponse;
-
-    protected ResponseBuilder $responseBuilder;
-
-    public function __construct(protected PendingRequest $client, protected TextRequest $request)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client, protected TextRequest $request) {}
 
     public function handle(): Response
     {
-        $this->sendRequest();
+        return (new GenerationLoop)->text($this, $this->request);
+    }
 
-        $this->prepareTempResponse();
+    #[\Override]
+    public function step(TextRequest $request, StepContext $context): StepResult
+    {
+        $response = $this->sendRequest(static::buildHttpRequestPayload($request));
 
-        return match ($this->tempResponse->finishReason) {
-            FinishReason::ToolCalls => $this->tempResponse->toolCalls === []
-                ? $this->handleStop()
-                : $this->handleToolCalls(),
-            FinishReason::Pause => $this->handlePause(),
-            // Refusal and unknown reasons resolve gracefully (prism-php/prism#996);
-            // the response carries the mapped finish reason for the caller.
-            default => $this->handleStop(),
-        };
+        $data = $response->json();
+        $text = $this->extractText($data);
+        $toolCalls = $this->extractToolCalls($data);
+        $additionalContent = $this->extractAdditionalContent($data);
+        $finishReason = FinishReasonMap::map(data_get($data, 'stop_reason', ''));
+
+        return new StepResult(
+            message: new AssistantMessage($text, $toolCalls, $additionalContent),
+            finishReason: $finishReason,
+            continuation: $this->continuationFor($finishReason, $toolCalls),
+            text: $text,
+            toolCalls: $toolCalls,
+            executableToolCalls: $toolCalls,
+            providerToolCalls: $this->extractProviderToolCalls($data),
+            usage: new Usage(
+                promptTokens: data_get($data, 'usage.input_tokens'),
+                completionTokens: data_get($data, 'usage.output_tokens'),
+                cacheWriteInputTokens: data_get($data, 'usage.cache_creation_input_tokens'),
+                cacheReadInputTokens: data_get($data, 'usage.cache_read_input_tokens'),
+                thoughtTokens: data_get($data, 'usage.output_tokens_details.thinking_tokens'),
+            ),
+            meta: new Meta(
+                id: data_get($data, 'id'),
+                model: data_get($data, 'model'),
+                rateLimits: $this->processRateLimits($response)
+            ),
+            additionalContent: $additionalContent,
+            raw: $data,
+        );
     }
 
     /**
@@ -90,109 +105,6 @@ class Text
                 : null,
             'fallbacks' => $request->providerOptions('fallbacks'),
         ]);
-    }
-
-    /**
-     * Anthropic returns stop_reason="pause_turn" when a long-running server-side
-     * tool (e.g. web_search, web_fetch) needs the client to continue the turn.
-     * Per Anthropic's docs, the client should append the assistant message to
-     * the conversation and re-send the request unchanged so the model can resume.
-     */
-    protected function handlePause(): Response
-    {
-        $this->addStep();
-
-        $this->request->addMessage(new AssistantMessage(
-            $this->tempResponse->text,
-            $this->tempResponse->toolCalls,
-            $this->tempResponse->additionalContent,
-        ));
-
-        if ($this->responseBuilder->steps->count() < $this->request->maxSteps()) {
-            return $this->handle();
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    protected function handleToolCalls(): Response
-    {
-        $toolResults = $this->callTools($this->request->tools(), $this->tempResponse->toolCalls);
-
-        $this->addStep($toolResults);
-
-        $this->request->addMessage(new AssistantMessage(
-            $this->tempResponse->text,
-            $this->tempResponse->toolCalls,
-            $this->tempResponse->additionalContent,
-        ));
-
-        $toolResultMessage = new ToolResultMessage($toolResults);
-
-        $this->request->addMessage($toolResultMessage);
-        $this->request->resetToolChoice();
-
-        if ($this->responseBuilder->steps->count() < $this->request->maxSteps()) {
-            return $this->handle();
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    protected function handleStop(): Response
-    {
-        $this->addStep();
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  ToolResult[]  $toolResults
-     */
-    protected function addStep(array $toolResults = []): void
-    {
-        $data = $this->httpResponse->json();
-
-        $this->responseBuilder->addStep(new Step(
-            text: $this->tempResponse->text,
-            finishReason: $this->tempResponse->finishReason,
-            toolCalls: $this->tempResponse->toolCalls,
-            toolResults: $toolResults,
-            providerToolCalls: $this->extractProviderToolCalls($data),
-            usage: $this->tempResponse->usage,
-            meta: $this->tempResponse->meta,
-            messages: $this->request->messages(),
-            systemPrompts: $this->request->systemPrompts(),
-            additionalContent: $this->tempResponse->additionalContent,
-            raw: $data,
-        ));
-    }
-
-    protected function prepareTempResponse(): void
-    {
-        $data = $this->httpResponse->json();
-
-        $this->tempResponse = new Response(
-            steps: new Collection,
-            text: $this->extractText($data),
-            finishReason: FinishReasonMap::map(data_get($data, 'stop_reason', '')),
-            toolCalls: $this->extractToolCalls($data),
-            toolResults: [],
-            usage: new Usage(
-                promptTokens: data_get($data, 'usage.input_tokens'),
-                completionTokens: data_get($data, 'usage.output_tokens'),
-                cacheWriteInputTokens: data_get($data, 'usage.cache_creation_input_tokens'),
-                cacheReadInputTokens: data_get($data, 'usage.cache_read_input_tokens'),
-                thoughtTokens: data_get($data, 'usage.output_tokens_details.thinking_tokens'),
-            ),
-            meta: new Meta(
-                id: data_get($data, 'id'),
-                model: data_get($data, 'model'),
-                rateLimits: $this->processRateLimits($this->httpResponse)
-            ),
-            messages: new Collection,
-            additionalContent: $this->extractAdditionalContent($data)
-        );
     }
 
     /**

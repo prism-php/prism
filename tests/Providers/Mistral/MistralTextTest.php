@@ -441,3 +441,92 @@ describe('Usage', function (): void {
         ]);
     });
 });
+
+describe('Tool loop', function (): void {
+    it('keeps calling tools when max steps is zero', function (): void {
+        $toolCall = mistralWeatherToolCallCompletion('tool_calls');
+
+        Http::fake(['*' => Http::sequence()
+            ->push($toolCall)
+            ->push($toolCall)
+            ->push(mistralUsageCompletion(['prompt_tokens' => 10, 'completion_tokens' => 5])),
+        ])->preventStrayRequests();
+
+        $response = Prism::text()
+            ->using(Provider::Mistral, 'mistral-small-latest')
+            ->withTools([
+                Tool::as('weather')
+                    ->for('Look up the weather')
+                    ->withStringParameter('city', 'The city')
+                    ->using(fn (string $city): string => "Sunny in {$city}"),
+            ])
+            ->withMaxSteps(0)
+            ->withPrompt('What is the weather in Detroit?')
+            ->asText();
+
+        expect($response->steps)->toHaveCount(3)
+            ->and($response->text)->toBe('8573');
+    });
+
+    it('does not run the tool calls of a response cut off by the token limit', function (): void {
+        Http::fake(['*' => Http::response(mistralWeatherToolCallCompletion('length'))])->preventStrayRequests();
+
+        $toolRan = false;
+
+        $response = Prism::text()
+            ->using(Provider::Mistral, 'mistral-small-latest')
+            ->withTools([
+                Tool::as('weather')
+                    ->for('Look up the weather')
+                    ->withStringParameter('city', 'The city')
+                    ->using(function (string $city) use (&$toolRan): string {
+                        $toolRan = true;
+
+                        return "Sunny in {$city}";
+                    }),
+            ])
+            ->withMaxSteps(3)
+            ->withPrompt('What is the weather in Detroit?')
+            ->asText();
+
+        expect($toolRan)->toBeFalse()
+            ->and($response->finishReason)->toBe(FinishReason::Length)
+            ->and($response->toolResults)->toBe([]);
+
+        Http::assertSentCount(1);
+    });
+});
+
+/**
+ * @return array<string, mixed>
+ */
+function mistralWeatherToolCallCompletion(string $finishReason): array
+{
+    return [
+        'id' => 'cmpl-tool-call',
+        'object' => 'chat.completion',
+        'model' => 'mistral-small-latest',
+        'choices' => [['index' => 0, 'finish_reason' => $finishReason, 'message' => ['role' => 'assistant', 'content' => '', 'tool_calls' => [
+            ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'weather', 'arguments' => '{"city":"Detroit"}']],
+        ]]]],
+        'usage' => ['prompt_tokens' => 10, 'total_tokens' => 15, 'completion_tokens' => 5],
+    ];
+}
+
+it('sends one request when the answer reports tool calls but has none', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'answer-1',
+        'model' => 'mistral-small-latest',
+        'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 2],
+        'choices' => [['message' => ['role' => 'assistant', 'content' => 'Sunny.'], 'finish_reason' => 'tool_calls']],
+    ])])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::Mistral, 'mistral-small-latest')
+        ->withMaxSteps(3)
+        ->withPrompt('What is the weather?')
+        ->asText();
+
+    Http::assertSentCount(1);
+    expect($response->text)->toBe('Sunny.');
+});

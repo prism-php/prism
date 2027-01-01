@@ -6,12 +6,15 @@ namespace Prism\Prism\Providers\Perplexity\Handlers;
 
 use Generator;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Http\Client\Response;
+use Prism\Prism\Contracts\StreamStepHandler;
 use Prism\Prism\Enums\Citations\CitationSourceType;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider as ProviderEnum;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\Perplexity\Concerns\ExtractsAdditionalContent;
 use Prism\Prism\Providers\Perplexity\Concerns\ExtractsFinishReason;
 use Prism\Prism\Providers\Perplexity\Concerns\ExtractsMeta;
@@ -20,9 +23,6 @@ use Prism\Prism\Providers\Perplexity\Concerns\HandlesHttpRequests;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
-use Prism\Prism\Streaming\Events\StepFinishEvent;
-use Prism\Prism\Streaming\Events\StepStartEvent;
-use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\StreamStartEvent;
 use Prism\Prism\Streaming\Events\TextCompleteEvent;
@@ -32,6 +32,7 @@ use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Citation;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Usage;
 use Psr\Http\Message\StreamInterface;
 use Throwable;
@@ -39,7 +40,7 @@ use Throwable;
 /**
  * @link https://docs.perplexity.ai/guides/streaming-responses
  */
-class Stream
+class Stream implements StreamStepHandler
 {
     use ExtractsAdditionalContent;
     use ExtractsFinishReason;
@@ -60,22 +61,24 @@ class Stream
      */
     public function handle(Request $request): Generator
     {
-        $response = $this->sendRequest($this->client, $request, true);
-
-        yield from $this->processStream($response, $request);
+        return (new GenerationLoop)->stream($this, $request);
     }
 
     /**
-     * @return Generator<StreamEvent>
+     * @return Generator<int, StreamEvent, mixed, StepResult>
      */
-    protected function processStream(Response $response, Request $request): Generator
+    #[\Override]
+    public function step(Request $request, StepContext $context): Generator
     {
-        $this->state->reset();
+        $response = $this->sendRequest($this->client, $request, true);
+
+        $this->state->reset()->withMessageId(EventID::generate());
         $text = '';
         $finishReason = null;
         $stepUsage = null;
         $citationUrls = [];
         $searchResults = [];
+        $started = false;
 
         while (! $response->getBody()->eof()) {
             $data = $this->parseNextDataLine($response->getBody());
@@ -84,23 +87,14 @@ class Stream
                 continue;
             }
 
-            if ($this->state->shouldEmitStreamStart()) {
-                $this->state->withMessageId(EventID::generate())->markStreamStarted();
+            if (! $started) {
+                $started = true;
 
                 yield new StreamStartEvent(
                     id: EventID::generate(),
                     timestamp: time(),
                     model: $request->model(),
                     provider: ProviderEnum::Perplexity->value
-                );
-            }
-
-            if ($this->state->shouldEmitStepStart()) {
-                $this->state->markStepStarted();
-
-                yield new StepStartEvent(
-                    id: EventID::generate(),
-                    timestamp: time()
                 );
             }
 
@@ -172,39 +166,23 @@ class Stream
         }
 
         $citations = $this->mapCitations($citationUrls, $searchResults);
-        if ($citations !== []) {
-            $this->state->addCitation(new MessagePartWithCitations(outputText: $text, citations: $citations));
 
-            foreach ($citations as $citation) {
-                yield new CitationEvent(
-                    id: EventID::generate(),
-                    timestamp: time(),
-                    citation: $citation,
-                    messageId: $this->state->messageId(),
-                );
-            }
+        foreach ($citations as $citation) {
+            yield new CitationEvent(
+                id: EventID::generate(),
+                timestamp: time(),
+                citation: $citation,
+                messageId: $this->state->messageId(),
+            );
         }
 
-        if ($stepUsage instanceof Usage) {
-            $this->state->addUsage($stepUsage);
-        }
-
-        $this->state->withFinishReason($finishReason ?? FinishReason::Stop);
-        $this->state->markStepFinished();
-
-        yield new StepFinishEvent(
-            id: EventID::generate(),
-            timestamp: time(),
+        return new StepResult(
+            message: new AssistantMessage($text),
+            finishReason: $finishReason ?? FinishReason::Stop,
+            text: $text,
             usage: $stepUsage,
-            finishReason: $this->state->finishReason(),
-        );
-
-        yield new StreamEndEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            finishReason: $this->state->finishReason() ?? FinishReason::Stop,
-            usage: $this->state->usage() ?? new Usage(0, 0),
-            citations: $this->state->citations() ?: null,
+            messageId: $this->state->messageId(),
+            citations: $citations === [] ? null : [new MessagePartWithCitations(outputText: $text, citations: $citations)],
         );
     }
 

@@ -3,6 +3,10 @@
 namespace Prism\Prism\Providers\Perplexity\Handlers;
 
 use Illuminate\Http\Client\PendingRequest;
+use Prism\Prism\Contracts\StructuredStepHandler;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\Perplexity\Concerns\ExtractsAdditionalContent;
 use Prism\Prism\Providers\Perplexity\Concerns\ExtractsFinishReason;
 use Prism\Prism\Providers\Perplexity\Concerns\ExtractsMeta;
@@ -11,8 +15,9 @@ use Prism\Prism\Providers\Perplexity\Concerns\ExtractsUsage;
 use Prism\Prism\Providers\Perplexity\Concerns\HandlesHttpRequests;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 
-class Structured
+class Structured implements StructuredStepHandler
 {
     use ExtractsAdditionalContent;
     use ExtractsFinishReason;
@@ -27,19 +32,23 @@ class Structured
 
     public function handle(StructuredRequest $request): StructuredResponse
     {
-        $response = $this->sendRequest($this->client, $request);
+        return (new GenerationLoop)->structured($this, $request);
+    }
 
-        $data = $response->json();
+    #[\Override]
+    public function step(StructuredRequest $request, StepContext $context): StepResult
+    {
+        $data = $this->sendRequest($this->client, $request)->json();
         $rawContent = data_get($data, 'choices.{last}.message.content');
 
-        return new StructuredResponse(
-            steps: collect(),
-            text: $rawContent,
-            structured: $this->parseStructuredOutput($rawContent),
+        return new StepResult(
+            message: new AssistantMessage($rawContent),
             finishReason: $this->extractsFinishReason($data),
+            text: $rawContent,
             usage: $this->extractUsage($data),
             meta: $this->extractsMeta($data),
             additionalContent: $this->extractsAdditionalContent($data),
+            structured: $this->parseStructuredOutput($rawContent),
         );
     }
 }

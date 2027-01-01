@@ -3,11 +3,14 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\BooleanSchema;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Structured\PendingRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Tests\Fixtures\FixtureResponse;
 
@@ -81,4 +84,100 @@ it('maps cached input and reasoning on structured responses', function (): void 
         'cache_read_input_tokens' => 4608,
         'thought_tokens' => 59,
     ]);
+});
+
+/**
+ * @param  array<string, mixed>  $message
+ * @return array<string, mixed>
+ */
+function groqStructuredCompletion(string $finishReason, array $message): array
+{
+    return [
+        'id' => 'completion-1',
+        'model' => 'openai/gpt-oss-20b',
+        'choices' => [['index' => 0, 'finish_reason' => $finishReason, 'message' => ['role' => 'assistant', ...$message]]],
+        'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+    ];
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function groqStructuredToolCall(string $finishReason): array
+{
+    return groqStructuredCompletion($finishReason, ['content' => '', 'tool_calls' => [
+        ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'weather', 'arguments' => '{"city":"Detroit"}']],
+    ]]);
+}
+
+function groqStructuredWithWeatherTool(?Closure $using = null): PendingRequest
+{
+    return Prism::structured()
+        ->using(Provider::Groq, 'openai/gpt-oss-20b')
+        ->withSchema(new ObjectSchema('weather', 'Weather', [new StringSchema('answer', 'The answer')], ['answer']))
+        ->withTools([
+            Tool::as('weather')
+                ->for('Look up the weather')
+                ->withStringParameter('city', 'The city')
+                ->using($using ?? fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withPrompt('What is the weather in Detroit?');
+}
+
+it('calls tools first and takes the structured output from a request without them', function (): void {
+    Http::fakeSequence()
+        ->push(groqStructuredToolCall('tool_calls'))
+        ->push(groqStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = groqStructuredWithWeatherTool()->withMaxSteps(1)->asStructured();
+
+    $requests = Http::recorded()->map(fn (array $pair): array => $pair[0]->data());
+
+    expect($requests)->toHaveCount(2)
+        ->and($requests[0])->toHaveKey('tools')->not->toHaveKey('response_format')
+        ->and($requests[1])->toHaveKey('response_format')->not->toHaveKey('tools')
+        ->and(collect($requests[1]['messages'])->firstWhere('role', 'tool')['content'])->toBe('Sunny in Detroit')
+        ->and($response->steps[0]->finishReason)->toBe(FinishReason::ToolCalls)
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('replaces free text after a tool call with the structured output and counts the tokens of both', function (): void {
+    Http::fakeSequence()
+        ->push(groqStructuredToolCall('tool_calls'))
+        ->push(groqStructuredCompletion('stop', ['content' => 'It looks sunny.']))
+        ->push(groqStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = groqStructuredWithWeatherTool()->withMaxSteps(3)->asStructured();
+
+    Http::assertSentCount(3);
+    expect($response->structured)->toBe(['answer' => 'Sunny'])
+        ->and($response->text)->toBe('{"answer":"Sunny"}')
+        ->and($response->usage->promptTokens)->toBe(30)
+        ->and($response->usage->completionTokens)->toBe(15);
+});
+
+it('forces a tool only on the first step of a structured output', function (): void {
+    Http::fakeSequence()
+        ->push(groqStructuredToolCall('tool_calls'))
+        ->push(groqStructuredCompletion('stop', ['content' => 'It looks sunny.']))
+        ->push(groqStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = groqStructuredWithWeatherTool()->withToolChoice('weather')->withMaxSteps(3)->asStructured();
+
+    expect(Http::recorded()[0][0]->data()['tool_choice'])->toBe(['type' => 'function', 'function' => ['name' => 'weather']])
+        ->and(Http::recorded()[1][0]->data()['tool_choice'] ?? 'auto')->toBe('auto')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('sends the error of a failing tool to the model and still returns the structured output', function (): void {
+    Http::fakeSequence()
+        ->push(groqStructuredToolCall('tool_calls'))
+        ->push(groqStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = groqStructuredWithWeatherTool(fn (string $city): string => throw new RuntimeException('Station offline'))
+        ->withMaxSteps(1)
+        ->asStructured();
+
+    expect(collect(Http::recorded()[1][0]->data()['messages'])->firstWhere('role', 'tool')['content'])->toContain('Station offline')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
 });

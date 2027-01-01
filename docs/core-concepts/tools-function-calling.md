@@ -46,6 +46,8 @@ Prism::text()
 
 You should use a higher number of max steps if you expect your initial prompt to make multiple tool calls.
 
+If the last allowed step ends in tool calls, Prism runs those tools and stops without asking the model for an answer. `$response->finishReason` is then usually `FinishReason::ToolCalls`, and the results are in `$response->toolResults`. Ollama can report `Stop` for that step when you don't stream, so check `$response->toolCalls` there.
+
 ## Creating Basic Tools
 
 Creating tools in Prism is straightforward and fluent. Here's how you can create a simple tool:
@@ -418,6 +420,8 @@ $prism = Prism::text()
     // Force the AI to use a specific tool
     ->withToolChoice('weather');
 ```
+
+A forced choice applies until the model has called a tool. After that the model decides for itself, so it can use the results to answer instead of being made to call the tool again.
 
 > [!WARNING]
 > Tool choice support varies by provider. Check your provider's documentation for specific capabilities.

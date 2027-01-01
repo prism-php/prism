@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace Tests\Providers\XAI;
 
+use Closure;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\BooleanSchema;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Structured\PendingRequest;
+use RuntimeException;
 use Tests\Fixtures\FixtureResponse;
 
 beforeEach(function (): void {
@@ -398,4 +403,105 @@ it('excludes null parameters from request', function (): void {
 
         return true;
     });
+});
+
+/**
+ * @param  array<string, mixed>  $message
+ * @return array<string, mixed>
+ */
+function xaiStructuredCompletion(string $finishReason, array $message): array
+{
+    return [
+        'id' => 'completion-1',
+        'model' => 'grok-4',
+        'choices' => [['index' => 0, 'finish_reason' => $finishReason, 'message' => ['role' => 'assistant', ...$message]]],
+        'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+    ];
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function xaiStructuredToolCall(string $finishReason): array
+{
+    return xaiStructuredCompletion($finishReason, ['content' => '', 'tool_calls' => [
+        ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'weather', 'arguments' => '{"city":"Detroit"}']],
+    ]]);
+}
+
+function xaiStructuredWithWeatherTool(?Closure $using = null): PendingRequest
+{
+    return Prism::structured()
+        ->using(Provider::XAI, 'grok-4')
+        ->withSchema(new ObjectSchema('weather', 'Weather', [new StringSchema('answer', 'The answer')], ['answer']))
+        ->withTools([
+            Tool::as('weather')
+                ->for('Look up the weather')
+                ->withStringParameter('city', 'The city')
+                ->using($using ?? fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withPrompt('What is the weather in Detroit?');
+}
+
+it('calls tools and returns the structured output', function (): void {
+    Http::fakeSequence()
+        ->push(xaiStructuredToolCall('tool_calls'))
+        ->push(xaiStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = xaiStructuredWithWeatherTool()->withMaxSteps(2)->asStructured();
+
+    $requests = Http::recorded()->map(fn (array $pair): array => $pair[0]->data());
+
+    expect($requests)->toHaveCount(2)
+        ->and($requests[0])->toHaveKeys(['tools', 'response_format'])
+        ->and($requests[1])->toHaveKeys(['tools', 'response_format'])
+        ->and(collect($requests[1]['messages'])->firstWhere('role', 'tool')['content'])->toBe('Sunny in Detroit')
+        ->and($response->toolResults[0]->result)->toBe('Sunny in Detroit')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('does not run a tool call that was cut off while asking for structured output', function (): void {
+    Http::fake(['*' => Http::response(xaiStructuredToolCall('length'))])->preventStrayRequests();
+
+    $response = xaiStructuredWithWeatherTool()->withMaxSteps(2)->asStructured();
+
+    Http::assertSentCount(1);
+    expect($response->toolResults)->toBe([])
+        ->and($response->finishReason)->toBe(FinishReason::Length);
+});
+
+it('forces a tool only on the first step of a structured output', function (): void {
+    Http::fakeSequence()
+        ->push(xaiStructuredToolCall('tool_calls'))
+        ->push(xaiStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = xaiStructuredWithWeatherTool()->withToolChoice('weather')->withMaxSteps(2)->asStructured();
+
+    expect(Http::recorded()[0][0]->data()['tool_choice'])->toBe(['type' => 'function', 'function' => ['name' => 'weather']])
+        ->and(Http::recorded()[1][0]->data()['tool_choice'] ?? 'auto')->toBe('auto')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('sends the error of a failing tool to the model and still returns the structured output', function (): void {
+    Http::fakeSequence()
+        ->push(xaiStructuredToolCall('tool_calls'))
+        ->push(xaiStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = xaiStructuredWithWeatherTool(fn (string $city): string => throw new RuntimeException('Station offline'))
+        ->withMaxSteps(2)
+        ->asStructured();
+
+    expect(collect(Http::recorded()[1][0]->data()['messages'])->firstWhere('role', 'tool')['content'])->toContain('Station offline')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('runs the tool but returns no structured output when there is no step left for the answer', function (): void {
+    Http::fake(['*' => Http::response(xaiStructuredToolCall('tool_calls'))])->preventStrayRequests();
+
+    $response = xaiStructuredWithWeatherTool()->asStructured();
+
+    Http::assertSentCount(1);
+    expect($response->finishReason)->toBe(FinishReason::ToolCalls)
+        ->and($response->toolResults[0]->result)->toBe('Sunny in Detroit')
+        ->and($response->structured)->toBe([]);
 });

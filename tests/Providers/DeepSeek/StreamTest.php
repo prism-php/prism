@@ -9,6 +9,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
@@ -829,4 +830,33 @@ it('passes the stream option to the HTTP client', function (): void {
         ->asStream());
 
     expect($options['stream'] ?? false)->toBeTrue();
+});
+
+it('sends each tool turn back with only the reasoning of its own step', function (): void {
+    Http::fake([
+        '*' => Http::sequence()
+            ->push(deepSeekGatingSse(deepSeekGatingDeltaChunk(['reasoning_content' => 'First thought.']), deepSeekGatingToolChunk('tool_calls')), 200, ['Content-Type' => 'text/event-stream'])
+            ->push(deepSeekGatingSse(deepSeekGatingDeltaChunk(['reasoning_content' => 'Second thought.']), deepSeekGatingToolChunk('tool_calls')), 200, ['Content-Type' => 'text/event-stream'])
+            ->push(deepSeekGatingSse(deepSeekGatingFinishChunk('stop')), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    deepSeekGatingStream($calls);
+
+    Http::assertSentCount(3);
+
+    $assistantMessages = collect(Http::recorded()[2][0]->data()['messages'])->where('role', 'assistant');
+
+    expect($assistantMessages->pluck('reasoning_content')->all())->toBe(['First thought.', 'Second thought.']);
+});
+
+it('refuses a step limit below one before sending a stream request', function (): void {
+    Http::fake(['*' => Http::response('')])->preventStrayRequests();
+
+    expect(function (): void {
+        $calls = 0;
+        deepSeekGatingStream($calls, maxSteps: 0);
+    })->toThrow(PrismException::class, 'Maximum tool call chain depth exceeded');
+
+    Http::assertNothingSent();
 });

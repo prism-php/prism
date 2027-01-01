@@ -6,9 +6,11 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\BooleanSchema;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Structured\PendingRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Tests\Fixtures\FixtureResponse;
 
@@ -141,4 +143,124 @@ it('maps cached input and reasoning on structured responses', function (): void 
         'cache_read_input_tokens' => 12752,
         'thought_tokens' => 87,
     ]);
+});
+
+/**
+ * @param  array<string, mixed>  $message
+ * @return array<string, mixed>
+ */
+function mistralStructuredCompletion(string $finishReason, array $message): array
+{
+    return [
+        'id' => 'cmpl-structured-tools',
+        'object' => 'chat.completion',
+        'model' => 'mistral-large-latest',
+        'choices' => [['index' => 0, 'finish_reason' => $finishReason, 'message' => ['role' => 'assistant', ...$message]]],
+        'usage' => ['prompt_tokens' => 10, 'total_tokens' => 15, 'completion_tokens' => 5],
+    ];
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function mistralStructuredToolCall(): array
+{
+    return mistralStructuredCompletion('tool_calls', ['content' => '', 'tool_calls' => [
+        ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'weather', 'arguments' => '{"city":"Detroit"}']],
+    ]]);
+}
+
+function mistralStructuredWithWeatherTool(): PendingRequest
+{
+    return Prism::structured()
+        ->using(Provider::Mistral, 'mistral-large-latest')
+        ->withSchema(new ObjectSchema('weather', 'Weather', [new StringSchema('answer', 'The answer')], ['answer']))
+        ->withTools([
+            Tool::as('weather')
+                ->for('Look up the weather')
+                ->withStringParameter('city', 'The city')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withPrompt('What is the weather in Detroit?');
+}
+
+it('requests the structured output without tools once the steps run out while calling tools', function (): void {
+    Http::fake(['*' => Http::sequence()
+        ->push(mistralStructuredToolCall())
+        ->push(mistralStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}'])),
+    ])->preventStrayRequests();
+
+    $response = mistralStructuredWithWeatherTool()->withMaxSteps(1)->asStructured();
+
+    $requests = Http::recorded()->map(fn (array $pair): array => $pair[0]->data());
+
+    expect($requests)->toHaveCount(2)
+        ->and($requests[0])->toHaveKey('tools')->not->toHaveKey('response_format')
+        ->and($requests[1])->toHaveKey('response_format')->not->toHaveKey('tools')
+        ->and($response->toolResults[0]->result)->toBe('Sunny in Detroit')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('does not run tool calls returned with the final structured output', function (): void {
+    $toolCalls = mistralStructuredToolCall()['choices'][0]['message']['tool_calls'];
+
+    Http::fake(['*' => Http::sequence()
+        ->push(mistralStructuredToolCall())
+        ->push(mistralStructuredCompletion('tool_calls', ['content' => '{"answer":"Sunny"}', 'tool_calls' => $toolCalls])),
+    ])->preventStrayRequests();
+
+    $response = mistralStructuredWithWeatherTool()->withMaxSteps(1)->asStructured();
+
+    expect($response->toolResults)->toHaveCount(1)
+        ->and($response->text)->toBe('{"answer":"Sunny"}');
+});
+
+it('discards free text after a tool call and takes the structured output from a new request without tools', function (): void {
+    Http::fake(['*' => Http::sequence()
+        ->push(mistralStructuredToolCall())
+        ->push(mistralStructuredCompletion('stop', ['content' => 'It looks sunny in Detroit.']))
+        ->push(mistralStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}'])),
+    ])->preventStrayRequests();
+
+    $response = mistralStructuredWithWeatherTool()->withMaxSteps(3)->asStructured();
+
+    $requests = Http::recorded()->map(fn (array $pair): array => $pair[0]->data());
+
+    expect($requests)->toHaveCount(3)
+        ->and($requests[1])->toHaveKey('tools')->not->toHaveKey('response_format')
+        ->and($requests[2])->toHaveKey('response_format')->not->toHaveKey('tools')
+        ->and(json_encode($requests[2]['messages']))->not->toContain('It looks sunny in Detroit.')
+        ->and($response->usage->promptTokens)->toBe(30)
+        ->and($response->usage->completionTokens)->toBe(15)
+        ->and($response->text)->toBe('{"answer":"Sunny"}')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('keeps calling tools for structured output when max steps is zero', function (): void {
+    Http::fake(['*' => Http::sequence()
+        ->push(mistralStructuredToolCall())
+        ->push(mistralStructuredToolCall())
+        ->push(mistralStructuredCompletion('stop', ['content' => 'It looks sunny in Detroit.']))
+        ->push(mistralStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}'])),
+    ])->preventStrayRequests();
+
+    $response = mistralStructuredWithWeatherTool()->withMaxSteps(0)->asStructured();
+
+    expect($response->toolResults)->toHaveCount(2)
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('includes the tool call and its results in the messages of a structured tool step', function (): void {
+    Http::fake(['*' => Http::sequence()
+        ->push(mistralStructuredToolCall())
+        ->push(mistralStructuredCompletion('stop', ['content' => 'It looks sunny in Detroit.']))
+        ->push(mistralStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}'])),
+    ])->preventStrayRequests();
+
+    $response = mistralStructuredWithWeatherTool()->withMaxSteps(3)->asStructured();
+
+    [$assistant, $results] = array_slice($response->steps[0]->messages, -2);
+
+    expect($assistant->toolCalls[0]->id)->toBe('call_1')
+        ->and($results->toolResults[0]->result)->toBe('Sunny in Detroit');
 });

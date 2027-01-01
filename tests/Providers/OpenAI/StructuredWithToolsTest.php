@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Providers\OpenAI;
 
+use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\ProviderTool;
 use Tests\Fixtures\FixtureResponse;
 
 describe('Structured output with tools for OpenAI', function (): void {
@@ -191,4 +193,59 @@ describe('Structured output with tools for OpenAI', function (): void {
         expect($response->toolCalls)->toBeArray();
         expect($response->toolResults)->toBeArray();
     });
+
+    it('includes the tool call and its result in the messages of a tool step', function (): void {
+        FixtureResponse::fakeResponseSequence('v1/responses', 'openai/structured-with-single-tool');
+
+        $response = Prism::structured()
+            ->using(Provider::OpenAI, 'gpt-4o')
+            ->withSchema(new ObjectSchema(
+                'weather_analysis',
+                'Analysis of weather conditions',
+                [
+                    new StringSchema('summary', 'A summary of the weather', true),
+                    new StringSchema('recommendation', 'A recommendation based on weather', true),
+                ],
+                ['summary', 'recommendation']
+            ))
+            ->withTools([
+                (new Tool)
+                    ->as('get_weather')
+                    ->for('Get current weather for a location')
+                    ->withStringParameter('location', 'The city and state')
+                    ->using(fn (string $location): string => "Weather in {$location}: 72°F, sunny"),
+            ])
+            ->withMaxSteps(3)
+            ->withPrompt('What is the weather in San Francisco and should I wear a coat?')
+            ->asStructured();
+
+        [$assistant, $results] = array_slice($response->steps[0]->messages, -2);
+
+        expect($assistant->toolCalls[0]->name)->toBe('get_weather')
+            ->and($results->toolResults[0]->result)->toBe('Weather in San Francisco, CA: 72°F, sunny');
+    });
+});
+
+it('decodes an answer that is followed by a hosted web search', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'resp_1',
+        'model' => 'gpt-4o',
+        'status' => 'completed',
+        'usage' => ['input_tokens' => 1, 'output_tokens' => 2],
+        'output' => [
+            ['type' => 'message', 'role' => 'assistant', 'status' => 'completed', 'content' => [['type' => 'output_text', 'text' => '{"weather":"sunny"}', 'annotations' => []]]],
+            ['type' => 'web_search_call', 'id' => 'ws_1', 'status' => 'completed', 'action' => ['type' => 'search', 'query' => 'weather']],
+        ],
+    ])])->preventStrayRequests();
+
+    $response = Prism::structured()
+        ->using(Provider::OpenAI, 'gpt-4o')
+        ->withSchema(new ObjectSchema('output', 'The answer', [new StringSchema('weather', 'The weather')], ['weather']))
+        ->withProviderTools([new ProviderTool('web_search')])
+        ->withMaxSteps(3)
+        ->withPrompt('What is the weather?')
+        ->asStructured();
+
+    Http::assertSentCount(1);
+    expect($response->structured)->toBe(['weather' => 'sunny']);
 });

@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Perplexity\Concerns;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Perplexity\Maps\MessagesMapper;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Text\Request as TextRequest;
@@ -30,6 +31,10 @@ trait HandlesHttpRequests
      */
     protected function buildHttpRequestPayload(TextRequest|StructuredRequest $request, bool $stream = false): array
     {
+        if ($request->tools() !== []) {
+            throw PrismException::unsupportedProviderAction('tool calling', 'Perplexity');
+        }
+
         $responseFormat = null;
 
         if ($request instanceof StructuredRequest) {

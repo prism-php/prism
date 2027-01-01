@@ -8,6 +8,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
@@ -21,6 +22,7 @@ use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\ValueObjects\Usage;
 use Tests\Fixtures\FixtureResponse;
 
 beforeEach(function (): void {
@@ -236,6 +238,66 @@ it('runs both tool calls when Ollama numbers each of them 0', function (bool $sh
     'a chunk for each call' => [false],
     'both calls in one chunk' => [true],
 ]);
+
+it('gives each streamed tool call without an id its own id', function (array $sentId): void {
+    $call = fn (string $city): array => [...$sentId, 'function' => ['name' => 'weather', 'arguments' => ['city' => $city]]];
+    $toolCalls = json_encode(['message' => ['content' => '', 'tool_calls' => [$call('Detroit'), $call('Chicago')]], 'done' => false])."\n";
+    $done = json_encode(['message' => ['content' => ''], 'done_reason' => 'stop', 'done' => true])."\n";
+
+    Http::fakeSequence()->push($toolCalls.$done)->push($done);
+
+    $events = collect(iterator_to_array(Prism::text()
+        ->using('ollama', 'qwen3:14b')
+        ->withTools([
+            Tool::as('weather')
+                ->for('useful when you need to search for current weather conditions')
+                ->withStringParameter('city', 'The city that you want the weather for')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withMaxSteps(2)
+        ->withPrompt('What is the weather in Detroit and Chicago?')
+        ->asStream(), false));
+
+    [$detroit, $chicago] = $events->whereInstanceOf(ToolCallEvent::class)->pluck('toolCall.id')->all();
+
+    expect($detroit)->not->toBe('')
+        ->and($chicago)->not->toBe('')
+        ->and($chicago)->not->toBe($detroit)
+        ->and($events->whereInstanceOf(ToolResultEvent::class)->pluck('toolResult.result', 'toolResult.toolCallId')->all())->toBe([
+            $detroit => 'Sunny in Detroit',
+            $chicago => 'Sunny in Chicago',
+        ]);
+})->with([
+    'no id' => [[]],
+    'an empty id' => [['id' => '']],
+]);
+
+it('gives the events of each step a message id of their own', function (): void {
+    $toolCall = json_encode(['message' => ['content' => 'Let me check.', 'tool_calls' => [['function' => ['name' => 'weather', 'arguments' => ['city' => 'Detroit']]]]], 'done' => false])."\n";
+    $answer = json_encode(['message' => ['content' => 'It is sunny.'], 'done' => false])."\n";
+    $done = json_encode(['message' => ['content' => ''], 'done_reason' => 'stop', 'done' => true])."\n";
+
+    Http::fakeSequence()->push($toolCall.$done)->push($answer.$done);
+
+    $events = collect(iterator_to_array(Prism::text()
+        ->using('ollama', 'qwen3:14b')
+        ->withTools([
+            Tool::as('weather')
+                ->for('useful when you need to search for current weather conditions')
+                ->withStringParameter('city', 'The city that you want the weather for')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withMaxSteps(2)
+        ->withPrompt('What is the weather in Detroit?')
+        ->asStream(), false));
+
+    [$firstText, $secondText] = $events->whereInstanceOf(TextDeltaEvent::class)->pluck('messageId')->all();
+
+    expect($firstText)->not->toBe('')
+        ->and($secondText)->not->toBe('')
+        ->and($secondText)->not->toBe($firstText)
+        ->and($events->whereInstanceOf(ToolResultEvent::class)->sole()->messageId)->toBe($firstText);
+});
 
 it('throws a PrismRateLimitedException with a 429 response code', function (): void {
     Http::fake([
@@ -852,4 +914,31 @@ describe('chunks that carry text and a tool call together', function (): void {
 
         Http::assertSentCount(1);
     })->with('ollama mixed tool chunk messages');
+});
+
+it('reports no usage for a later step that sends none', function (): void {
+    Http::fake([
+        '*' => Http::sequence()
+            ->push(ollamaGatingStreamBody(ollamaGatingToolChunk(), ollamaGatingDoneChunk('stop')))
+            ->push(ollamaGatingStreamBody([...ollamaMessageChunk(['content' => 'Sunny.']), 'done' => true, 'done_reason' => 'stop'])),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    $events = ollamaGatingStream($calls);
+    $stepUsages = $events->whereInstanceOf(StepFinishEvent::class)->map(fn (StepFinishEvent $event): ?array => $event->usage instanceof Usage ? [$event->usage->promptTokens, $event->usage->completionTokens] : null)->values()->all();
+    $total = $events->whereInstanceOf(StreamEndEvent::class)->sole()->usage;
+
+    expect($stepUsages)->toBe([[10, 5], null])
+        ->and([$total->promptTokens, $total->completionTokens])->toBe([10, 5]);
+});
+
+it('refuses a step limit below one before sending a stream request', function (): void {
+    Http::fake(['*' => Http::response('')])->preventStrayRequests();
+
+    expect(function (): void {
+        $calls = 0;
+        ollamaGatingStream($calls, maxSteps: 0);
+    })->toThrow(PrismException::class, 'Maximum tool call chain depth exceeded');
+
+    Http::assertNothingSent();
 });

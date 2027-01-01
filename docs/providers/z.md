@@ -130,6 +130,7 @@ $response = Prism::text()
     ->using('z', 'glm-4.6')
     ->withPrompt('What is the weather in San Francisco?')
     ->withTools([$weatherTool])
+    ->withMaxSteps(2)
     ->asText();
 ```
 
@@ -170,6 +171,7 @@ $response = Prism::text()
     ->using('z', 'glm-4.6')
     ->withPrompt('Search for information')
     ->withTools([$searchTool, $weatherTool])
+    ->withMaxSteps(2)
     ->withToolChoice(ToolChoice::Any)
     ->asText();
 
@@ -178,6 +180,7 @@ $response = Prism::text()
     ->using('z', 'glm-4.6')
     ->withPrompt('Get the weather')
     ->withTools([$searchTool, $weatherTool])
+    ->withMaxSteps(2)
     ->withToolChoice('get_weather')
     ->asText();
 
@@ -185,7 +188,8 @@ $response = Prism::text()
 $response = Prism::text()
     ->using('z', 'glm-4.6')
     ->withPrompt('What do you think?')
-    ->withTools([$tools])
+    ->withTools($tools)
+    ->withMaxSteps(2)
     ->withToolChoice(ToolChoice::Auto)
     ->asText();
 ```
@@ -252,6 +256,10 @@ Z's `prompt_tokens` includes the tokens it served from the cache, so Prism takes
 When streaming, Z sends usage on the last chunk alongside the finish reason and the final delta. Prism reads it from that chunk even when it also carries text or tool calls, and adds up every step of a tool loop.
 
 ## Limitations
+### Structured Output with Tools
+
+Passing tools to `Prism::structured()` throws a `PrismException`. Call the tools with `Prism::text()` first, then pass its answer to `Prism::structured()`.
+
 
 ### Media Types
 

@@ -234,19 +234,7 @@ class StreamState
 
     public function addUsage(Usage $usage): self
     {
-        if (! $this->usage instanceof Usage) {
-            $this->usage = $usage;
-
-            return $this;
-        }
-
-        $this->usage = new Usage(
-            promptTokens: $this->usage->promptTokens + $usage->promptTokens,
-            completionTokens: $this->usage->completionTokens + $usage->completionTokens,
-            cacheWriteInputTokens: $this->sumNullableTokens($this->usage->cacheWriteInputTokens, $usage->cacheWriteInputTokens),
-            cacheReadInputTokens: $this->sumNullableTokens($this->usage->cacheReadInputTokens, $usage->cacheReadInputTokens),
-            thoughtTokens: $this->sumNullableTokens($this->usage->thoughtTokens, $usage->thoughtTokens),
-        );
+        $this->usage = $this->usage?->plus($usage) ?? $usage;
 
         return $this;
     }
@@ -384,9 +372,7 @@ class StreamState
     {
         $this->messageId = '';
         $this->reasoningId = '';
-        // Note: streamStarted is intentionally NOT reset here.
-        // Fresh state is created per-call via constructor; reset() is only called
-        // between tool-call turns where we need to preserve streamStarted = true.
+        // streamStarted is kept: reset() runs between the steps of one stream, which starts only once.
         $this->textStarted = false;
         $this->thinkingStarted = false;
         $this->currentText = '';
@@ -419,14 +405,5 @@ class StreamState
         $this->currentBlockType = null;
 
         return $this;
-    }
-
-    protected function sumNullableTokens(?int $current, ?int $addition): ?int
-    {
-        if ($current === null && $addition === null) {
-            return null;
-        }
-
-        return ($current ?? 0) + ($addition ?? 0);
     }
 }

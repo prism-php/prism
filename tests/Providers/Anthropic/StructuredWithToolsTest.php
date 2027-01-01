@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Providers\Anthropic;
 
+use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Enums\ToolChoice;
@@ -12,6 +13,7 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Providers\Anthropic\Handlers\Structured;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Structured\PendingRequest;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ProviderTool;
 use Tests\Fixtures\FixtureResponse;
@@ -547,3 +549,64 @@ describe('Structured output with tools for Anthropic', function (): void {
             ->and($toolTypes)->toContain('web_search_20250305');
     });
 });
+
+describe('Custom tools called in the same response as the structured output', function (): void {
+    it('runs the custom tools and returns the structured output without another request', function (): void {
+        FixtureResponse::fakeResponseSequence('*', 'anthropic/structured-with-tool-orchestration');
+
+        $response = anthropicResearchRequest()->asStructured();
+
+        expect(array_column($response->toolResults, 'result'))->toBe([
+            'Database results for: AI safety',
+            'External data from: ai-safety-research',
+        ])
+            ->and($response->structured['findings'])->toStartWith('AI safety is a critical field')
+            ->and($response->structured['sources'])->toBe('Internal database search results on AI safety topics; External API data from ai-safety-research endpoint');
+
+        Http::assertSentCount(1);
+    });
+
+    it('includes the tool calls and their results in the step messages', function (): void {
+        FixtureResponse::fakeResponseSequence('*', 'anthropic/structured-with-tool-orchestration');
+
+        $response = anthropicResearchRequest()->asStructured();
+
+        [$assistant, $results] = array_slice($response->steps[0]->messages, -2);
+
+        expect(array_column($assistant->toolCalls, 'name'))->toBe(['search_database', 'fetch_external', 'output_structured_data'])
+            ->and(array_column($results->toolResults, 'toolCallId'))->toBe([
+                'toolu_016pZdVo9fcjH93YY957AF2M',
+                'toolu_01L6ohLLHMMiL862SMRbf2og',
+            ]);
+    });
+});
+
+function anthropicResearchRequest(): PendingRequest
+{
+    return Prism::structured()
+        ->using(Provider::Anthropic, 'claude-sonnet-4-0')
+        ->withSchema(new ObjectSchema(
+            'research_summary',
+            'Summary of research findings',
+            [
+                new StringSchema('findings', 'Key findings from research', true),
+                new StringSchema('sources', 'Sources consulted', true),
+            ],
+            ['findings', 'sources']
+        ))
+        ->withTools([
+            (new Tool)
+                ->as('search_database')
+                ->for('Search internal database')
+                ->withStringParameter('query', 'Search query')
+                ->using(fn (string $query): string => "Database results for: {$query}"),
+            (new Tool)
+                ->as('fetch_external')
+                ->for('Fetch data from external API')
+                ->withStringParameter('endpoint', 'API endpoint')
+                ->using(fn (string $endpoint): string => "External data from: {$endpoint}"),
+        ])
+        ->withMaxSteps(5)
+        ->withProviderOptions(['use_tool_calling' => true])
+        ->withPrompt('Research the topic "AI safety" using both internal and external sources');
+}

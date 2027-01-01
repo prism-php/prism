@@ -7,9 +7,13 @@ namespace Prism\Prism\Providers\OpenAI\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
-use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Contracts\TextStepHandler;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\OpenAI\Concerns\BuildsTools;
 use Prism\Prism\Providers\OpenAI\Concerns\ExtractsCitations;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
@@ -23,44 +27,34 @@ use Prism\Prism\Providers\OpenAI\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
-use Prism\Prism\Text\ResponseBuilder;
-use Prism\Prism\Text\Step;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
-use Prism\Prism\ValueObjects\ToolResult;
 
-class Text
+class Text implements TextStepHandler
 {
     use BuildsTools;
-    use CallsTools;
     use ExtractsCitations;
     use MapsFinishReason;
     use MapsUsage;
     use ProcessRateLimits;
     use ValidatesResponse;
 
-    protected ResponseBuilder $responseBuilder;
-
-    /** @var ?MessagePartWithCitations[] */
-    protected ?array $citations = null;
-
-    public function __construct(protected PendingRequest $client)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client) {}
 
     public function handle(Request $request): Response
+    {
+        return (new GenerationLoop)->text($this, $request);
+    }
+
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
         $response = $this->sendRequest($request);
 
         $this->validateResponse($response);
 
         $data = $response->json();
-
-        $this->citations = $this->extractCitations($data);
-
         $finishReason = $this->mapFinishReason($data);
 
         if ($this->exceededMaxOutputTokens($data, $finishReason)) {
@@ -71,61 +65,50 @@ class Text
             ));
         }
 
-        return $finishReason === FinishReason::ToolCalls
-            ? $this->handleToolCalls($data, $request, $response)
-            : $this->handleStop($data, $request, $response);
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleToolCalls(array $data, Request $request, ClientResponse $clientResponse): Response
-    {
-        $toolCalls = ToolCallMap::map(
-            array_filter(data_get($data, 'output', []), fn (array $output): bool => $output['type'] === 'function_call'),
-            array_filter(data_get($data, 'output', []), fn (array $output): bool => $output['type'] === 'reasoning'),
+        /** @var array<array-key, array<string, mixed>> $output */
+        $output = data_get($data, 'output', []);
+        $citations = $this->extractCitations($data);
+        $providerToolCalls = ProviderToolCallMap::map($output);
+        $replayContent = OutputItems::replayContent($output, $finishReason);
+        $functionCalls = $finishReason === FinishReason::ToolCalls
+            ? array_filter($output, fn (array $item): bool => $item['type'] === 'function_call')
+            : [];
+        $toolCallsWithReasoning = ToolCallMap::map(
+            $functionCalls,
+            array_filter($output, fn (array $item): bool => $item['type'] === 'reasoning'),
         );
 
-        $toolResults = $this->callTools($request->tools(), $toolCalls);
-
-        $this->addStep($data, $request, $clientResponse, $toolResults);
-
-        $providerToolCalls = ProviderToolCallMap::map(data_get($data, 'output', []));
-
-        $request->addMessage(new AssistantMessage(
-            content: OutputItems::text(data_get($data, 'output', [])),
-            toolCalls: $toolCalls,
+        return new StepResult(
+            message: new AssistantMessage(
+                content: OutputItems::text($output),
+                toolCalls: $toolCallsWithReasoning,
+                additionalContent: [
+                    ...Arr::whereNotNull([
+                        'citations' => $citations,
+                        'provider_tool_calls' => $providerToolCalls === [] ? null : $providerToolCalls,
+                    ]),
+                    ...$replayContent,
+                ],
+            ),
+            finishReason: $finishReason,
+            continuation: $toolCallsWithReasoning === [] ? Continuation::Stop : Continuation::Continue,
+            text: OutputItems::text($output),
+            toolCalls: ToolCallMap::map($functionCalls),
+            executableToolCalls: $toolCallsWithReasoning,
+            providerToolCalls: $providerToolCalls,
+            usage: $this->mapUsage($data),
+            meta: new Meta(
+                id: data_get($data, 'id'),
+                model: data_get($data, 'model'),
+                rateLimits: $this->processRateLimits($response),
+                serviceTier: data_get($data, 'service_tier'),
+            ),
             additionalContent: [
-                ...Arr::whereNotNull([
-                    'citations' => $this->citations,
-                    'provider_tool_calls' => $providerToolCalls === [] ? null : $providerToolCalls,
-                ]),
-                ...OutputItems::replayContent(data_get($data, 'output', []), FinishReason::ToolCalls),
+                ...$this->extractAdditionalContent($output, $citations),
+                ...$replayContent,
             ],
-        ));
-        $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        if ($this->shouldContinue($request)) {
-            return $this->handle($request);
-        }
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleStop(array $data, Request $request, ClientResponse $clientResponse): Response
-    {
-        $this->addStep($data, $request, $clientResponse);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    protected function shouldContinue(Request $request): bool
-    {
-        return $this->responseBuilder->steps->count() < $request->maxSteps();
+            raw: $data,
+        );
     }
 
     protected function sendRequest(Request $request): ClientResponse
@@ -159,52 +142,14 @@ class Text
     }
 
     /**
-     * @param  array<string, mixed>  $data
-     * @param  ToolResult[]  $toolResults
-     */
-    protected function addStep(
-        array $data,
-        Request $request,
-        ClientResponse $clientResponse,
-        array $toolResults = []
-    ): void {
-        /** @var array<array-key, array<string, mixed>> $output */
-        $output = data_get($data, 'output', []);
-        $finishReason = $this->mapFinishReason($data);
-
-        $this->responseBuilder->addStep(new Step(
-            text: OutputItems::text($output),
-            finishReason: $finishReason,
-            toolCalls: $finishReason === FinishReason::ToolCalls
-                ? ToolCallMap::map(array_filter($output, fn (array $output): bool => $output['type'] === 'function_call'))
-                : [],
-            toolResults: $toolResults,
-            providerToolCalls: ProviderToolCallMap::map($output),
-            usage: $this->mapUsage($data),
-            meta: new Meta(
-                id: data_get($data, 'id'),
-                model: data_get($data, 'model'),
-                rateLimits: $this->processRateLimits($clientResponse),
-                serviceTier: data_get($data, 'service_tier'),
-            ),
-            messages: $request->messages(),
-            systemPrompts: $request->systemPrompts(),
-            additionalContent: [
-                ...$this->extractAdditionalContent($output),
-                ...OutputItems::replayContent($output, $finishReason),
-            ],
-            raw: $data,
-        ));
-    }
-
-    /**
      * @param  array<array-key, array<string, mixed>>  $output
+     * @param  MessagePartWithCitations[]|null  $citations
      * @return array<string, mixed>
      */
-    protected function extractAdditionalContent(array $output): array
+    protected function extractAdditionalContent(array $output, ?array $citations): array
     {
         return Arr::whereNotNull([
-            'citations' => $this->citations,
+            'citations' => $citations,
             'searchQueries' => collect($output)
                 ->filter(fn (array $item): bool => ($item['type'] ?? null) === 'web_search_call')
                 ->filter(fn (array $item): bool => data_get($item, 'action.type') === 'search')

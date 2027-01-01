@@ -983,3 +983,50 @@ describe('chunks that carry text and a tool call together', function (): void {
         Http::assertSentCount(1);
     })->with('openRouter mixed tool chunk deltas');
 });
+
+it('sends each tool turn back with only the reasoning of its own step', function (): void {
+    $first = ['type' => 'reasoning.text', 'text' => 'First thought.', 'index' => 0];
+    $second = ['type' => 'reasoning.text', 'text' => 'Second thought.', 'index' => 0];
+
+    Http::fake([
+        '*' => Http::sequence()
+            ->push(openRouterGatingSse(openRouterGatingDeltaChunk(['reasoning' => 'First thought.', 'reasoning_details' => [$first]]), openRouterGatingToolChunk('tool_calls')), 200, ['Content-Type' => 'text/event-stream'])
+            ->push(openRouterGatingSse(openRouterGatingDeltaChunk(['reasoning' => 'Second thought.', 'reasoning_details' => [$second]]), openRouterGatingToolChunk('tool_calls')), 200, ['Content-Type' => 'text/event-stream'])
+            ->push(openRouterGatingSse(openRouterGatingFinishChunk('stop')), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    openRouterGatingStream($calls);
+
+    Http::assertSentCount(3);
+
+    $assistantMessages = collect(Http::recorded()[2][0]->data()['messages'])->where('role', 'assistant');
+
+    expect($assistantMessages->pluck('reasoning')->all())->toBe(['First thought.', 'Second thought.'])
+        ->and($assistantMessages->pluck('reasoning_details')->all())->toBe([[$first], [$second]]);
+});
+
+it('leaves reasoning off the stream end when the step limit stops on a tool step', function (): void {
+    Http::fake([
+        '*' => Http::response(openRouterGatingSse(openRouterGatingDeltaChunk(['reasoning' => 'Thinking it over.']), openRouterGatingToolChunk('tool_calls')), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    $events = openRouterGatingStream($calls, maxSteps: 1);
+
+    expect($events->whereInstanceOf(ThinkingEvent::class)->sole()->delta)->toBe('Thinking it over.')
+        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::ToolCalls)
+        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->additionalContent)->toBe([]);
+});
+
+it('sends one request when the stream reports tool calls but has none', function (): void {
+    Http::fake([
+        '*' => Http::response(openRouterGatingSse(openRouterGatingDeltaChunk(['content' => 'Sunny.'], 'tool_calls')), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $calls = 0;
+    $events = openRouterGatingStream($calls);
+
+    Http::assertSentCount(1);
+    expect($events->whereInstanceOf(TextDeltaEvent::class)->map->delta->implode(''))->toBe('Sunny.');
+});

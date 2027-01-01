@@ -118,6 +118,12 @@ return Prism::text()
 
 For complete streaming documentation, see [Streaming Output](/core-concepts/streaming-output).
 
+## Structured Output with Tools
+
+Mistral doesn't accept tools and a schema in the same request. When you pass tools to `Prism::structured()`, Prism works in two stages: it lets the model call your tools first, then sends a separate request with your schema to get the structured answer. That can take one more request than the same prompt on a provider that accepts both, and `$response->usage` includes it.
+
+See [Combining Structured Output with Tools](/core-concepts/structured-output#combining-structured-output-with-tools).
+
 ## Token Usage
 
 Mistral's `prompt_tokens` includes the tokens it served from the cache, so Prism takes them out to keep the input buckets apart (see [Token Usage](/core-concepts/text-generation#token-usage)). Text, structured and streamed responses all report usage like this:

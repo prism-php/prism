@@ -7,8 +7,12 @@ namespace Prism\Prism\Providers\Mistral\Handlers;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
-use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Contracts\StructuredStepHandler;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Generation\Continuation;
+use Prism\Prism\Generation\GenerationLoop;
+use Prism\Prism\Generation\StepContext;
+use Prism\Prism\Generation\StepResult;
 use Prism\Prism\Providers\Mistral\Concerns\ExtractsText;
 use Prism\Prism\Providers\Mistral\Concerns\ExtractsThinking;
 use Prism\Prism\Providers\Mistral\Concerns\MapsFinishReason;
@@ -20,17 +24,13 @@ use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
-use Prism\Prism\Structured\ResponseBuilder;
-use Prism\Prism\Structured\Step;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ToolCall;
-use Prism\Prism\ValueObjects\ToolResult;
+use Prism\Prism\ValueObjects\Usage;
 
-class Structured
+class Structured implements StructuredStepHandler
 {
-    use CallsTools;
     use ExtractsText;
     use ExtractsThinking;
     use MapsFinishReason;
@@ -38,141 +38,86 @@ class Structured
     use ProcessRateLimits;
     use ValidatesResponse;
 
-    protected ResponseBuilder $responseBuilder;
-
-    public function __construct(protected PendingRequest $client)
-    {
-        $this->responseBuilder = new ResponseBuilder;
-    }
+    public function __construct(protected PendingRequest $client) {}
 
     public function handle(Request $request): StructuredResponse
     {
-        return $this->sendAndRespond($request);
+        return (new GenerationLoop(maxSteps: $request->maxSteps() ?: PHP_INT_MAX))->structured($this, $request);
     }
 
-    /**
-     * Send the request and handle the response, looping on tool calls.
-     *
-     * Mistral does not allow response_format and tools in the same request.
-     * When tools are present, we omit response_format and let the model call
-     * tools freely. Once tool calling is done, we re-send without tools but
-     * with response_format to get the final structured JSON response.
-     */
-    protected function sendAndRespond(Request $request): StructuredResponse
+    #[\Override]
+    public function step(Request $request, StepContext $context): StepResult
     {
-        $hasTools = count($request->tools()) > 0;
+        // Mistral rejects response_format alongside tools, so the answer needs its own request.
+        $useTools = $request->tools() !== [] && ! $context->isPastLimit();
 
-        $response = $this->sendRequest($request, useTools: $hasTools);
+        $response = $this->sendValidRequest($request, $useTools);
 
-        $this->validateResponse($response);
+        if ($this->mapFinishReason($response->json()) === FinishReason::ToolCalls && ! $context->isPastLimit()) {
+            return $this->toolCallResult($response);
+        }
 
+        if ($useTools) {
+            return $this->structuredResult($this->sendValidRequest($request), $this->mapUsage($response->json()));
+        }
+
+        return $this->structuredResult($response);
+    }
+
+    protected function toolCallResult(ClientResponse $response): StepResult
+    {
         $data = $response->json();
+        $message = data_get($data, 'choices.0.message', []);
+        $text = $this->extractText($message);
+        $toolCalls = $this->mapToolCalls(data_get($message, 'tool_calls', []));
 
-        if ($this->mapFinishReason($data) === FinishReason::ToolCalls) {
-            return $this->handleToolCalls($data, $request, $response);
-        }
-
-        // If tools were sent but the model chose to stop without calling them,
-        // the response is unconstrained text (no response_format was set).
-        // Discard it and re-send without tools to get proper structured output.
-        if ($hasTools) {
-            return $this->sendStructuredResponse($request);
-        }
-
-        return $this->handleStop($data, $request, $response);
+        return new StepResult(
+            message: new AssistantMessage($text, $toolCalls),
+            finishReason: FinishReason::ToolCalls,
+            continuation: Continuation::ContinuePastLimit,
+            text: $text,
+            toolCalls: $toolCalls,
+            executableToolCalls: $toolCalls,
+            usage: $this->mapUsage($data),
+            meta: $this->mapMeta($response),
+            additionalContent: $this->extractThinking($message),
+            raw: $data,
+        );
     }
 
-    /**
-     * Send a final request without tools but with json_schema response format
-     * to get the structured JSON output.
-     */
-    protected function sendStructuredResponse(Request $request): StructuredResponse
+    protected function structuredResult(ClientResponse $response, Usage $discardedUsage = new Usage(0, 0)): StepResult
     {
-        $response = $this->sendRequest($request, useTools: false);
+        $data = $response->json();
+        $message = data_get($data, 'choices.0.message', []);
+        $text = $this->extractText($message);
+
+        return new StepResult(
+            message: new AssistantMessage($text),
+            finishReason: $this->mapFinishReason($data),
+            text: $text,
+            usage: $discardedUsage->plus($this->mapUsage($data)),
+            meta: $this->mapMeta($response),
+            additionalContent: $this->extractThinking($message),
+            raw: $data,
+        );
+    }
+
+    protected function mapMeta(ClientResponse $response): Meta
+    {
+        return new Meta(
+            id: $response->json('id'),
+            model: $response->json('model'),
+            rateLimits: $this->processRateLimits($response),
+        );
+    }
+
+    protected function sendValidRequest(Request $request, bool $useTools = false): ClientResponse
+    {
+        $response = $this->sendRequest($request, $useTools);
 
         $this->validateResponse($response);
 
-        return $this->handleStop($response->json(), $request, $response);
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleToolCalls(array $data, Request $request, ClientResponse $clientResponse): StructuredResponse
-    {
-        $toolCalls = $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', []));
-
-        $toolResults = $this->callTools($request->tools(), $toolCalls);
-
-        $this->addStep($data, $request, $clientResponse, toolCalls: $toolCalls, toolResults: $toolResults);
-
-        $request->addMessage(new AssistantMessage(
-            $this->extractText(data_get($data, 'choices.0.message', [])),
-            $toolCalls,
-        ));
-        $request->addMessage(new ToolResultMessage($toolResults));
-        $request->resetToolChoice();
-
-        if ($this->shouldContinue($request)) {
-            return $this->sendAndRespond($request);
-        }
-
-        // Max steps exhausted during tool calling. Send one final request
-        // without tools to get structured output.
-        return $this->sendStructuredResponse($request);
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function handleStop(array $data, Request $request, ClientResponse $clientResponse): StructuredResponse
-    {
-        $text = $this->extractText(data_get($data, 'choices.0.message', []));
-
-        $request->addMessage(new AssistantMessage($text));
-
-        $this->addStep($data, $request, $clientResponse);
-
-        return $this->responseBuilder->toResponse();
-    }
-
-    protected function shouldContinue(Request $request): bool
-    {
-        if ($request->maxSteps() === 0) {
-            return true;
-        }
-
-        return $this->responseBuilder->steps->count() < $request->maxSteps();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @param  ToolCall[]  $toolCalls
-     * @param  ToolResult[]  $toolResults
-     */
-    protected function addStep(
-        array $data,
-        Request $request,
-        ClientResponse $clientResponse,
-        array $toolCalls = [],
-        array $toolResults = [],
-    ): void {
-        $this->responseBuilder->addStep(new Step(
-            text: $this->extractText(data_get($data, 'choices.0.message', [])),
-            finishReason: $this->mapFinishReason($data),
-            usage: $this->mapUsage($data),
-            meta: new Meta(
-                id: data_get($data, 'id'),
-                model: data_get($data, 'model'),
-                rateLimits: $this->processRateLimits($clientResponse),
-            ),
-            messages: $request->messages(),
-            systemPrompts: $request->systemPrompts(),
-            additionalContent: $this->extractThinking(data_get($data, 'choices.0.message', [])),
-            toolCalls: $toolCalls,
-            toolResults: $toolResults,
-            raw: $data,
-        ));
+        return $response;
     }
 
     /**

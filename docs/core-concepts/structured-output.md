@@ -231,7 +231,24 @@ dump($response->structured);
 ```
 
 > [!IMPORTANT]
-> When using tools with structured output, you must set `maxSteps` to at least 2. The AI needs multiple steps: one to call tools, and another to return the structured result.
+> When tools and the schema go in the same request, set `maxSteps` to at least 2: one step to call the tools, and another for the structured answer. With the default of 1, the tools run, but `$response->structured` is empty and nothing throws. The table below shows which providers this applies to.
+
+### Provider Support
+
+Some APIs don't accept tools and a schema in the same request. For those, Prism works in two stages: it sends your tools without the schema until the model is done with them, then sends the conversation again with the schema and without the tools.
+
+| Provider | How it works |
+|---|---|
+| Anthropic, DeepSeek, Gemini, OpenAI, OpenRouter, xAI | Tools and schema in the same request |
+| Groq, Mistral, Ollama | Two stages |
+| Perplexity, Z | Not supported, throws a `PrismException` before a request is sent |
+
+On Gemini and OpenRouter it also depends on the model. Google supports it from Gemini 3.
+
+With two stages:
+
+- The request for the structured answer doesn't count toward `maxSteps`, so you get an answer even when the last allowed step called tools.
+- If the model replies with text once it's done with the tools, Prism discards that text and asks for the structured answer. That's one extra request, and its tokens are included in `$response->usage`.
 
 ### Multiple Tools
 

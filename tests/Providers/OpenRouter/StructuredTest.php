@@ -8,6 +8,7 @@ use Prism\Prism\Enums\Provider;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStructuredDecodingException;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\BooleanSchema;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
@@ -231,6 +232,60 @@ it('includes raw response context in decoding exception', function (): void {
     }
 });
 
+it('reports the final response when decoding fails after a tool step', function (): void {
+    Http::fake([
+        'v1/chat/completions' => Http::sequence()
+            ->push([
+                'id' => 'gen-tool-step',
+                'model' => 'openai/tool-step-model',
+                'choices' => [[
+                    'finish_reason' => 'tool_calls',
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => 'Let me look that up.',
+                        'tool_calls' => [[
+                            'id' => 'call_1',
+                            'type' => 'function',
+                            'function' => ['name' => 'weather', 'arguments' => '{"city":"Detroit"}'],
+                        ]],
+                    ],
+                ]],
+            ])
+            ->push([
+                'id' => 'gen-final-step',
+                'model' => 'openai/final-step-model',
+                'choices' => [[
+                    'finish_reason' => 'stop',
+                    'message' => ['role' => 'assistant', 'content' => 'It is sunny.'],
+                ]],
+            ]),
+    ])->preventStrayRequests();
+
+    $weather = Tool::as('weather')
+        ->for('Get the weather of a city')
+        ->withStringParameter('city', 'The city')
+        ->using(fn (string $city): string => "{$city}: sunny");
+
+    try {
+        Prism::structured()
+            ->withSchema(new ObjectSchema('output', 'the output object', [new StringSchema('data', 'Some data')], ['data']))
+            ->using(Provider::OpenRouter, 'openai/gpt-4o')
+            ->withTools([$weather])
+            ->withMaxSteps(2)
+            ->withPrompt('What is the weather in Detroit?')
+            ->asStructured();
+
+        $this->fail('Expected PrismStructuredDecodingException to be thrown');
+    } catch (PrismStructuredDecodingException $e) {
+        expect($e->getMessage())
+            ->toContain('Received: It is sunny.')
+            ->toContain('Model: openai/final-step-model')
+            ->toContain('Finish reason: stop')
+            ->toContain('"content": "It is sunny."')
+            ->not->toContain('call_1');
+    }
+});
+
 it('normalizes cached input and reasoning in structured usage', function (): void {
     Http::fake([
         '*' => Http::response([
@@ -263,4 +318,23 @@ it('normalizes cached input and reasoning in structured usage', function (): voi
         ->and($response->usage->cacheWriteInputTokens)->toBe(0)
         ->and($response->usage->completionTokens)->toBe(60)
         ->and($response->usage->thoughtTokens)->toBe(40);
+});
+
+it('sends one request when the answer reports tool calls but has none', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'answer-1',
+        'model' => 'openai/gpt-4o',
+        'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 2],
+        'choices' => [['message' => ['role' => 'assistant', 'content' => '{"forecast":"Sunny."}'], 'finish_reason' => 'tool_calls']],
+    ])])->preventStrayRequests();
+
+    $response = Prism::structured()
+        ->withSchema(new ObjectSchema('weather', 'The weather', [new StringSchema('forecast', 'The forecast')], ['forecast']))
+        ->using(Provider::OpenRouter, 'openai/gpt-4o')
+        ->withMaxSteps(3)
+        ->withPrompt('What is the weather?')
+        ->asStructured();
+
+    Http::assertSentCount(1);
+    expect($response->text)->toBe('{"forecast":"Sunny."}');
 });

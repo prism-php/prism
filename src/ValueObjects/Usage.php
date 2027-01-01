@@ -33,4 +33,20 @@ readonly class Usage implements Arrayable
             'thought_tokens' => $this->thoughtTokens,
         ];
     }
+
+    public function plus(Usage $usage): self
+    {
+        return new self(
+            promptTokens: $this->promptTokens + $usage->promptTokens,
+            completionTokens: $this->completionTokens + $usage->completionTokens,
+            cacheWriteInputTokens: $this->sumNullable($this->cacheWriteInputTokens, $usage->cacheWriteInputTokens),
+            cacheReadInputTokens: $this->sumNullable($this->cacheReadInputTokens, $usage->cacheReadInputTokens),
+            thoughtTokens: $this->sumNullable($this->thoughtTokens, $usage->thoughtTokens),
+        );
+    }
+
+    protected function sumNullable(?int $first, ?int $second): ?int
+    {
+        return $first === null && $second === null ? null : (int) $first + (int) $second;
+    }
 }
