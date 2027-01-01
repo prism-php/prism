@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStructuredDecodingException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\BooleanSchema;
@@ -175,6 +176,30 @@ it('throws enriched exception when content is empty', function (): void {
         ->asStructured()
     )->toThrow(PrismStructuredDecodingException::class);
 });
+
+it('throws the error OpenRouter sends in the body of a 200 response', function (array $error, string $message): void {
+    Http::fake([
+        'v1/chat/completions' => Http::response(['id' => 'gen-abc123', 'error' => $error]),
+    ])->preventStrayRequests();
+
+    $schema = new ObjectSchema('output', 'the output object', [new StringSchema('data', 'Some data')], ['data']);
+
+    expect(fn () => Prism::structured()
+        ->withSchema($schema)
+        ->using(Provider::OpenRouter, 'openai/gpt-4o')
+        ->withPrompt('Give me some data')
+        ->asStructured()
+    )->toThrow(PrismException::class, $message);
+})->with([
+    'an error of OpenRouter' => [
+        ['code' => 429, 'message' => 'Rate limit exceeded', 'metadata' => ['error_type' => 'rate_limit_exceeded']],
+        'OpenRouter Error [429]: Rate limit exceeded',
+    ],
+    'an error of the provider' => [
+        ['code' => 502, 'message' => 'Provider returned error', 'metadata' => ['provider_name' => 'Azure', 'raw' => '{"error":{"message":"The server had an error"}}']],
+        'OpenRouter Provider Error (Azure): The server had an error',
+    ],
+]);
 
 it('includes raw response context in decoding exception', function (): void {
     FixtureResponse::fakeResponseSequence('v1/chat/completions', 'openrouter/structured-empty-content');

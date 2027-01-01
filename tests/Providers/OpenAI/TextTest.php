@@ -804,6 +804,69 @@ describe('citations', function (): void {
         expect($response->messages->last()->additionalContent['citations'][0])->toBeInstanceOf(MessagePartWithCitations::class);
     });
 
+    it('keeps citations from each returned answer part in order', function (): void {
+        $outputText = fn (string $text, array $annotations = []): array => [
+            'type' => 'output_text',
+            'text' => $text,
+            'annotations' => $annotations,
+        ];
+        $urlCitation = fn (string $url): array => [
+            'type' => 'url_citation',
+            'url' => $url,
+            'title' => 'Source',
+            'start_index' => 0,
+            'end_index' => 6,
+        ];
+        $message = fn (string $phase, array $content): array => [
+            'type' => 'message',
+            'role' => 'assistant',
+            'status' => 'completed',
+            'phase' => $phase,
+            'content' => $content,
+        ];
+
+        Http::fake(['*/v1/responses' => Http::response([
+            'id' => 'resp_citations',
+            'model' => 'gpt-4.1',
+            'status' => 'completed',
+            'usage' => ['input_tokens' => 1, 'output_tokens' => 2],
+            'output' => [
+                $message('commentary', [$outputText('Searching.', [$urlCitation('https://example.test/commentary')])]),
+                $message('final_answer', [
+                    $outputText('Source one. ', [$urlCitation('https://example.test/one')]),
+                    $outputText('The chart. ', [[
+                        'type' => 'container_file_citation',
+                        'container_id' => 'cntr_chart',
+                        'file_id' => 'cfile_chart',
+                        'filename' => 'chart.png',
+                        'start_index' => 4,
+                        'end_index' => 9,
+                    ]]),
+                ]),
+                $message('final_answer', [
+                    $outputText('Source two. ', [$urlCitation('https://example.test/two')]),
+                    $outputText('Done.'),
+                ]),
+            ],
+        ])])->preventStrayRequests();
+
+        $response = Prism::text()
+            ->using(Provider::OpenAI, 'gpt-4.1')
+            ->withPrompt('Compare the sources and include a chart.')
+            ->asText();
+
+        expect($response->text)->toBe('Source one. The chart. Source two. Done.');
+        expect($response->additionalContent)->toHaveKey('citations');
+
+        $citations = $response->additionalContent['citations'];
+        expect(array_column($citations, 'outputText'))->toBe(['Source one. ', 'The chart. ', 'Source two. ']);
+        expect(array_map(fn (MessagePartWithCitations $part): string => $part->citations[0]->source, $citations))
+            ->toBe(['https://example.test/one', 'chart.png', 'https://example.test/two']);
+        expect($citations[1]->citations[0]->additionalContent['fileId'])->toBe('cfile_chart');
+        expect($response->steps[0]->additionalContent['citations'])->toBe($citations);
+        expect($response->messages->last()->additionalContent['citations'])->toBe($citations);
+    });
+
     it('can handle citations on on a previous assistant message with a document', function (): void {
         FixtureResponse::fakeResponseSequence('v1/responses', 'openai/generate-text-with-web-search-citations-included-in-turn');
 
@@ -914,4 +977,26 @@ it('handles unknown finish reasons gracefully', function (): void {
 
     expect($response->text)->toBe('Some response');
     expect($response->finishReason)->toBe(FinishReason::Unknown);
+});
+
+it('reads rate limit headers in any case', function (): void {
+    FixtureResponse::fakeResponseSequence('v1/responses', 'openai/generate-text-with-a-prompt', [
+        'X-RateLimit-Limit-Requests' => 60,
+        'X-RateLimit-Remaining-Requests' => 59,
+        'X-RateLimit-Limit-Tokens' => 150000,
+        'X-RateLimit-Remaining-Tokens' => 149984,
+        'X-RateLimit-Reset-Tokens' => '30s',
+    ]);
+
+    $response = Prism::text()
+        ->using('openai', 'gpt-4o')
+        ->withPrompt('Who are you?')
+        ->asText();
+
+    expect($response->meta->rateLimits)->toHaveCount(2)
+        ->and($response->meta->rateLimits[0]->name)->toBe('requests')
+        ->and($response->meta->rateLimits[0]->limit)->toBe(60)
+        ->and($response->meta->rateLimits[1]->name)->toBe('tokens')
+        ->and($response->meta->rateLimits[1]->remaining)->toBe(149984)
+        ->and($response->meta->rateLimits[1]->resetsAt)->not->toBeNull();
 });

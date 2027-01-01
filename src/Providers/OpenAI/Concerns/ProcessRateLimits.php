@@ -18,7 +18,7 @@ trait ProcessRateLimits
      */
     protected function processRateLimits(Response $response): array
     {
-        $headers = $response->getHeaders();
+        $headers = array_change_key_case($response->getHeaders());
         $rateLimits = [];
 
         // Process requests rate limit
