@@ -11,7 +11,7 @@ trait ExtractsText
      */
     protected function extractText(array $data): string
     {
-        return array_reduce(data_get($data, 'content', []), function (string $text, array $content): string {
+        return array_reduce(data_get($data, 'content') ?? [], function (string $text, array $content): string {
             if (data_get($content, 'type') === 'text') {
                 $text .= data_get($content, 'text');
             }

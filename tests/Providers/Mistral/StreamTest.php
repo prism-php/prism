@@ -998,3 +998,24 @@ describe('chunks that carry text and a tool call together', function (): void {
         Http::assertSentCount(1);
     })->with('mistral mixed tool chunk deltas');
 });
+
+it('streams the text when a chunk carries null lists', function (array $delta): void {
+    Http::fake([
+        '*' => Http::response(mistralGatingSse(
+            mistralGatingDeltaChunk($delta),
+            mistralGatingFinishChunk('stop'),
+        ), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $events = collect(iterator_to_array(Prism::text()
+        ->using(Provider::Mistral, 'magistral-small-latest')
+        ->withPrompt('What is 2+2?')
+        ->asStream(), false));
+
+    expect($events->whereInstanceOf(TextDeltaEvent::class)->pluck('delta')->implode(''))->toBe('The answer is 4.')
+        ->and($events->last())->toBeInstanceOf(StreamEndEvent::class)
+        ->and($events->last()->finishReason)->toBe(FinishReason::Stop);
+})->with([
+    'tool_calls' => [['content' => 'The answer is 4.', 'tool_calls' => null]],
+    'thinking' => [['content' => [['type' => 'thinking', 'thinking' => null], ['type' => 'text', 'text' => 'The answer is 4.']]]],
+]);

@@ -501,3 +501,14 @@ it('splits cached input out of the prompt tokens when OpenAI reports it', functi
         ->and($response->usage->cacheWriteInputTokens)->toBeNull()
         ->and($response->usage->thoughtTokens)->toBeNull();
 });
+
+it('returns no images when the data is null', function (): void {
+    Http::fake(['*' => Http::response(['created' => 1713833628, 'data' => null])])->preventStrayRequests();
+
+    $response = Prism::image()
+        ->using('openai', 'gpt-image-1')
+        ->withPrompt('A cute baby sea otter')
+        ->generate();
+
+    expect($response->images)->toBe([]);
+});

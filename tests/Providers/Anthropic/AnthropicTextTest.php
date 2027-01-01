@@ -875,3 +875,25 @@ it('allows automatic caching enabled via providerOptions', function (): void {
 
     expect($payload['cache_control'])->toBe(['type' => 'ephemeral']);
 });
+
+it('returns an empty text when the content is null', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'msg_null_content',
+        'type' => 'message',
+        'role' => 'assistant',
+        'model' => 'claude-sonnet-4-5',
+        'content' => null,
+        'stop_reason' => 'end_turn',
+        'usage' => ['input_tokens' => 11, 'output_tokens' => 2],
+    ])])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using('anthropic', 'claude-sonnet-4-5')
+        ->withPrompt('Who are you?')
+        ->asText();
+
+    expect($response->text)->toBe('')
+        ->and($response->finishReason)->toBe(FinishReason::Stop)
+        ->and($response->steps[0]->providerToolCalls)->toBe([])
+        ->and($response->usage->promptTokens)->toBe(11);
+});

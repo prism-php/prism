@@ -441,3 +441,31 @@ describe('Usage', function (): void {
         ]);
     });
 });
+
+it('reads the text of a reasoning model when a thinking block has no content', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'chatcmpl-null-thinking',
+        'model' => 'magistral-small-latest',
+        'choices' => [[
+            'index' => 0,
+            'message' => [
+                'role' => 'assistant',
+                'content' => [
+                    ['type' => 'thinking', 'thinking' => null],
+                    ['type' => 'text', 'text' => 'The answer is 4.'],
+                ],
+                'tool_calls' => null,
+            ],
+            'finish_reason' => 'stop',
+        ]],
+        'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+    ])])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using('mistral', 'magistral-small-latest')
+        ->withPrompt('What is 2+2?')
+        ->asText();
+
+    expect($response->text)->toBe('The answer is 4.')
+        ->and($response->steps[0]->additionalContent)->toBe([]);
+});
