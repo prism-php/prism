@@ -15,6 +15,7 @@ use Prism\Prism\Providers\Anthropic\Concerns\ExtractsAdditionalContent;
 use Prism\Prism\Providers\Anthropic\Maps\CitationsMapper;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
+use Prism\Prism\Providers\Anthropic\Support\ToolInput;
 use Prism\Prism\Providers\Anthropic\ValueObjects\AnthropicStreamState;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\CitationEvent;
@@ -240,12 +241,8 @@ class Stream
      */
     protected function normalizeToolInput(mixed $input): array
     {
-        if (is_string($input) && json_validate($input)) {
-            return json_decode($input, true) ?: [];
-        }
-
-        if (is_string($input) && $input !== '') {
-            return ['input' => $input];
+        if (is_string($input)) {
+            return ToolInput::decode($input);
         }
 
         return is_array($input) ? $input : [];
@@ -659,22 +656,11 @@ class Stream
         }
 
         $toolCall = $this->state->toolCalls()[$this->state->currentBlockIndex()];
-        $input = $toolCall['input'];
-
-        // Parse the JSON input
-        if (is_string($input) && json_validate($input)) {
-            $input = json_decode($input, true);
-        } elseif (is_string($input) && $input !== '') {
-            // If it's not valid JSON but not empty, wrap in array
-            $input = ['input' => $input];
-        } else {
-            $input = [];
-        }
 
         $toolCallObj = new ToolCall(
             id: $toolCall['id'],
             name: $toolCall['name'],
-            arguments: $input,
+            arguments: $this->normalizeToolInput($toolCall['input']),
             reasoningId: $this->state->reasoningId() !== '' ? $this->state->reasoningId() : null
         );
 

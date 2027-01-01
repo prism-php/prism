@@ -1144,3 +1144,63 @@ describe('unfinished streams', function (): void {
             ->and($events->last()->finishReason)->toBe(FinishReason::Error);
     });
 });
+
+/**
+ * @return array<int, array<string, mixed>>
+ */
+function anthropicToolInputEvents(string ...$partialJson): array
+{
+    return [
+        ['type' => 'message_start', 'message' => ['id' => 'msg_input', 'type' => 'message', 'role' => 'assistant', 'model' => 'claude-sonnet-4-5', 'content' => [], 'usage' => ['input_tokens' => 11, 'output_tokens' => 1]]],
+        ['type' => 'content_block_start', 'index' => 0, 'content_block' => ['type' => 'tool_use', 'id' => 'toolu_input', 'name' => 'search', 'input' => []]],
+        ...array_map(fn (string $json): array => ['type' => 'content_block_delta', 'index' => 0, 'delta' => ['type' => 'input_json_delta', 'partial_json' => $json]], $partialJson),
+        ['type' => 'content_block_stop', 'index' => 0],
+        ['type' => 'message_delta', 'delta' => ['stop_reason' => 'tool_use'], 'usage' => ['output_tokens' => 5]],
+        ['type' => 'message_stop'],
+    ];
+}
+
+describe('tool input that is not a JSON object', function (): void {
+    it('reports it to the model and goes on with the next step', function (array $partialJson, array $arguments): void {
+        Http::fake([
+            '*' => Http::sequence()
+                ->push(anthropicBlockSse(...anthropicToolInputEvents(...$partialJson)), 200, ['Content-Type' => 'text/event-stream'])
+                ->push(anthropicBlockSse(
+                    ['type' => 'message_start', 'message' => ['id' => 'msg_done', 'type' => 'message', 'role' => 'assistant', 'model' => 'claude-sonnet-4-5', 'content' => [], 'usage' => ['input_tokens' => 11, 'output_tokens' => 1]]],
+                    ['type' => 'message_delta', 'delta' => ['stop_reason' => 'end_turn'], 'usage' => ['output_tokens' => 5]],
+                    ['type' => 'message_stop'],
+                ), 200, ['Content-Type' => 'text/event-stream']),
+        ])->preventStrayRequests();
+
+        $calls = 0;
+        $tool = Tool::as('search')
+            ->for('Searches')
+            ->withStringParameter('input', 'What to search for')
+            ->using(function (string $input) use (&$calls): string {
+                $calls++;
+
+                return 'found';
+            });
+
+        $events = collect(iterator_to_array(Prism::text()
+            ->using(Provider::Anthropic, 'claude-sonnet-4-5')
+            ->withTools([$tool])
+            ->withMaxSteps(3)
+            ->withPrompt('Search for Paris')
+            ->asStream(), false));
+
+        $replayed = json_decode((string) Http::recorded()[1][0]->body())->messages;
+
+        expect($calls)->toBe(0)
+            ->and($events->whereInstanceOf(ToolCallEvent::class)->sole()->toolCall->arguments())->toBe($arguments)
+            ->and($events->whereInstanceOf(ToolResultEvent::class)->sole()->toolResult->result)->toContain('Parameter validation error')
+            ->and($replayed[1]->content[0]->input)->toEqual((object) $arguments)
+            ->and($replayed[2]->content[0]->tool_use_id)->toBe('toolu_input')
+            ->and($events->last()->finishReason)->toBe(FinishReason::Stop);
+    })->with([
+        'cut off' => [['{"input": ', '"Par'], ['raw' => '{"input": "Par']],
+        'a number' => [['1'], []],
+        'a string' => [['"Paris"'], []],
+        'null' => [['null'], []],
+    ]);
+});
