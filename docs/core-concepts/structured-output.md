@@ -196,9 +196,9 @@ Here's a simple example that uses a weather tool to gather data, then returns st
 
 ```php
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
-use Prism\Prism\Tool;
 
 $schema = new ObjectSchema(
     name: 'weather_analysis',

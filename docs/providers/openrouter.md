@@ -75,8 +75,8 @@ echo $response->text;
 
 ```php
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Enums\Provider;
-use Prism\Prism\Tool;
 
 $weatherTool = Tool::as('get_weather')
     ->for('Get the current weather for a location')
@@ -200,8 +200,8 @@ foreach ($stream as $event) {
 
 ```php
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Enums\Provider;
-use Prism\Prism\Tool;
 
 $weatherTool = Tool::as('get_weather')
     ->for('Get the current weather for a location')
