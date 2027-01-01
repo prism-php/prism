@@ -36,6 +36,8 @@ class AnthropicStreamState extends StreamState
 
     protected ?Usage $stepUsage = null;
 
+    protected bool $messageStopped = false;
+
     /**
      * @param  array<string, mixed>  $block
      */
@@ -179,6 +181,18 @@ class AnthropicStreamState extends StreamState
         return $this->stepUsage;
     }
 
+    public function markMessageStopped(): self
+    {
+        $this->messageStopped = true;
+
+        return $this;
+    }
+
+    public function isMessageStopped(): bool
+    {
+        return $this->messageStopped;
+    }
+
     public function appendThinkingSignature(string $signature): self
     {
         $this->currentThinkingSignature .= $signature;
@@ -261,6 +275,7 @@ class AnthropicStreamState extends StreamState
         $this->stopDetails = null;
         $this->usageIterations = null;
         $this->stepUsage = null;
+        $this->messageStopped = false;
         $this->finishReason = null;
 
         return $this;

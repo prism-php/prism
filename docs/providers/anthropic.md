@@ -329,6 +329,8 @@ If you persist streamed conversations, pass the events your stream callback rece
 
 The stream's `finishReason` reflects Anthropic's `stop_reason`, and Prism only runs the tools Claude asked for when the turn actually ended with `tool_use`. A turn that ends in a refusal, `max_tokens` or an error doesn't execute the tool calls it streamed. You still get their `ToolCallEvent`s, but the step's `content_blocks` leave them out (along with any block the stream never finished), the `StepFinishEvent` reports the step's `finishReason`, and the `AssistantMessage` `StreamedMessages` builds for that step has no tool calls.
 
+A stream that ends before Anthropic's `message_stop`, because the connection was dropped for example, counts as an error too: you get an `ErrorEvent` with the type `incomplete_stream`, and `FinishReason::Error` on the `StepFinishEvent` and the `StreamEndEvent`. The `StepFinishEvent` still has the usage Anthropic had reported by then, which can be too low.
+
 ## Paused turns
 
 Server tools such as web search, web fetch and code execution run in a loop on Anthropic's side. When that loop reaches its iteration limit, the response stops with `pause_turn` (`FinishReason::Pause`), and the turn continues once you send the paused assistant content back as it is.

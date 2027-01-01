@@ -269,7 +269,7 @@ All streaming approaches emit the same core events with consistent data structur
 - **`artifact`** - Binary artifacts produced by tools (images, audio, files)
 - **`provider_tool_event`** - Provider-specific tool events (e.g., image generation, web search)
 - **`step_finish`** - End of a generation step (emitted after tool calls or before stream end)
-- **`error`** - An error the provider reported mid-stream. Its `recoverable` flag is `false`, since the error ends the step
+- **`error`** - An error the provider reported mid-stream, or an Anthropic stream that was cut off. Its `recoverable` flag is `false`, since the error ends the step
 - **`stream_end`** - Stream completion with usage statistics
 
 > [!TIP]
@@ -393,7 +393,7 @@ The `finish_reason` on `stream_end` reports why the model really stopped, so wat
 Every stream that isn't cut short by an exception ends the same way on every provider: a `step_finish` for the last step, then exactly one `stream_end`. A few cases worth knowing:
 
 - If `maxSteps` runs out on a step that ended with tool calls, Prism runs those tools and stops there. That step's `step_finish` and the `stream_end` both report `ToolCalls`, just like `$response->finishReason` on a non-streaming request.
-- If the connection closes before the provider sends a finish reason, the stream still ends with `step_finish` and `stream_end`, reporting `Stop`.
+- If the connection closes before the provider sends a finish reason, the stream still ends with `step_finish` and `stream_end`, reporting `Stop`. Anthropic marks the end of every message, so there a stream that is cut off before that mark gets an `error` event with the type `incomplete_stream`, and both events report `Error`.
 - If the provider repeats its finish reason across several chunks, you still get one `stream_end`.
 - If Anthropic, Gemini, Groq, Ollama, OpenRouter or Perplexity reports an error partway through (other than the rate limits covered below), or an OpenAI response fails (`response.failed`), you get an `error` event with `recoverable` set to `false`. The step stops there, and its `step_finish` and the `stream_end` both report `Error` so partial output never looks like a finished answer. Any tool calls the step streamed don't run.
 - Every `text_start` and `thinking_start` gets its matching `text_complete` or `thinking_complete` before any `tool_call` event that follows it and before its step's `step_finish`, even when the connection closes early.

@@ -86,6 +86,12 @@ class Stream implements StreamStepHandler
             }
         }
 
+        $incompleteStreamError = $this->incompleteStreamError();
+
+        if ($incompleteStreamError instanceof ErrorEvent) {
+            yield $incompleteStreamError;
+        }
+
         $unfinishedBlockEvent = $this->completeUnfinishedBlock();
 
         if ($unfinishedBlockEvent instanceof StreamEvent) {
@@ -108,6 +114,28 @@ class Stream implements StreamStepHandler
             messageId: $this->state->messageId(),
             citations: $this->state->citations() !== [] ? $this->state->citations() : null,
             streamEndContent: $this->streamEndContent($additionalContent),
+        );
+    }
+
+    /**
+     * Anthropic ends every complete message with `message_stop`. Without it the
+     * connection was cut, so the step ends with Error like it does after an
+     * `error` event, which has already been reported.
+     */
+    protected function incompleteStreamError(): ?ErrorEvent
+    {
+        if ($this->state->isMessageStopped() || $this->state->finishReason() === FinishReason::Error) {
+            return null;
+        }
+
+        $this->state->withFinishReason(FinishReason::Error);
+
+        return new ErrorEvent(
+            id: EventID::generate(),
+            timestamp: time(),
+            errorType: 'incomplete_stream',
+            message: 'The stream ended before Anthropic finished the message.',
+            recoverable: false
         );
     }
 
@@ -392,6 +420,8 @@ class Stream implements StreamStepHandler
      */
     protected function handleMessageStop(array $event): null
     {
+        $this->state->markMessageStopped();
+
         if (! $this->state->finishReason() instanceof FinishReason) {
             $this->state->withFinishReason(FinishReason::Stop);
         }
