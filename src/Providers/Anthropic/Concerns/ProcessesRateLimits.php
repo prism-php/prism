@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\Anthropic\Concerns;
 
+use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -19,7 +20,7 @@ trait ProcessesRateLimits
     {
         $rate_limits = [];
 
-        foreach ($response->getHeaders() as $headerName => $headerValues) {
+        foreach (array_change_key_case($response->getHeaders()) as $headerName => $headerValues) {
             if (Str::startsWith($headerName, 'anthropic-ratelimit-') === false) {
                 continue;
             }
@@ -29,21 +30,34 @@ trait ProcessesRateLimits
             $rate_limits[$limit_name][$field_name] = $headerValues[0];
         }
 
-        return array_values(Arr::map($rate_limits, function ($fields, $limit_name): ProviderRateLimit {
-            $resets_at = data_get($fields, 'reset');
+        return array_values(Arr::map($rate_limits, fn ($fields, $limit_name): ProviderRateLimit => new ProviderRateLimit(
+            name: $limit_name,
+            limit: data_get($fields, 'limit') !== null
+                ? (int) data_get($fields, 'limit')
+                : null,
+            remaining: data_get($fields, 'remaining') !== null
+                ? (int) data_get($fields, 'remaining')
+                : null,
+            resetsAt: $this->parseResetsAt(data_get($fields, 'reset'))
+        )));
+    }
 
-            return new ProviderRateLimit(
-                name: $limit_name,
-                limit: data_get($fields, 'limit') !== null
-                    ? (int) data_get($fields, 'limit')
-                    : null,
-                remaining: data_get($fields, 'remaining') !== null
-                    ? (int) data_get($fields, 'remaining')
-                    : null,
-                resetsAt: $resets_at !== null
-                    ? (is_numeric($resets_at) ? Carbon::createFromTimestamp((int) $resets_at) : new Carbon($resets_at))
-                    : null
-            );
-        }));
+    /**
+     * The reset time only describes the response, so one that can't be read is
+     * null instead of an exception that loses the response.
+     */
+    protected function parseResetsAt(?string $resetsAt): ?Carbon
+    {
+        if ($resetsAt === null || $resetsAt === '') {
+            return null;
+        }
+
+        try {
+            return is_numeric($resetsAt)
+                ? Carbon::createFromTimestamp((int) $resetsAt)
+                : new Carbon($resetsAt);
+        } catch (InvalidFormatException) {
+            return null;
+        }
     }
 }

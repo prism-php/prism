@@ -978,3 +978,25 @@ it('handles unknown finish reasons gracefully', function (): void {
     expect($response->text)->toBe('Some response');
     expect($response->finishReason)->toBe(FinishReason::Unknown);
 });
+
+it('reads rate limit headers in any case', function (): void {
+    FixtureResponse::fakeResponseSequence('v1/responses', 'openai/generate-text-with-a-prompt', [
+        'X-RateLimit-Limit-Requests' => 60,
+        'X-RateLimit-Remaining-Requests' => 59,
+        'X-RateLimit-Limit-Tokens' => 150000,
+        'X-RateLimit-Remaining-Tokens' => 149984,
+        'X-RateLimit-Reset-Tokens' => '30s',
+    ]);
+
+    $response = Prism::text()
+        ->using('openai', 'gpt-4o')
+        ->withPrompt('Who are you?')
+        ->asText();
+
+    expect($response->meta->rateLimits)->toHaveCount(2)
+        ->and($response->meta->rateLimits[0]->name)->toBe('requests')
+        ->and($response->meta->rateLimits[0]->limit)->toBe(60)
+        ->and($response->meta->rateLimits[1]->name)->toBe('tokens')
+        ->and($response->meta->rateLimits[1]->remaining)->toBe(149984)
+        ->and($response->meta->rateLimits[1]->resetsAt)->not->toBeNull();
+});
