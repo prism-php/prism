@@ -135,7 +135,7 @@ function deepseekStructuredToolCall(string $finishReason): array
     ]]);
 }
 
-function deepseekStructuredWithWeatherTool(): PendingRequest
+function deepseekStructuredWithWeatherTool(?Closure $using = null): PendingRequest
 {
     return Prism::structured()
         ->using(Provider::DeepSeek, 'deepseek-chat')
@@ -144,7 +144,7 @@ function deepseekStructuredWithWeatherTool(): PendingRequest
             Tool::as('weather')
                 ->for('Look up the weather')
                 ->withStringParameter('city', 'The city')
-                ->using(fn (string $city): string => "Sunny in {$city}"),
+                ->using($using ?? fn (string $city): string => "Sunny in {$city}"),
         ])
         ->withPrompt('What is the weather in Detroit?');
 }
@@ -185,4 +185,40 @@ it('sends the schema instruction once across the steps of a structured output', 
     deepseekStructuredWithWeatherTool()->withMaxSteps(3)->asStructured();
 
     expect(collect(Http::recorded()[2][0]->data()['messages'])->where('role', 'system'))->toHaveCount(1);
+});
+
+it('forces a tool only on the first step of a structured output', function (): void {
+    Http::fakeSequence()
+        ->push(deepseekStructuredToolCall('tool_calls'))
+        ->push(deepseekStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = deepseekStructuredWithWeatherTool()->withToolChoice('weather')->withMaxSteps(2)->asStructured();
+
+    expect(Http::recorded()[0][0]->data()['tool_choice'])->toBe(['type' => 'function', 'function' => ['name' => 'weather']])
+        ->and(Http::recorded()[1][0]->data()['tool_choice'] ?? 'auto')->toBe('auto')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('sends the error of a failing tool to the model and still returns the structured output', function (): void {
+    Http::fakeSequence()
+        ->push(deepseekStructuredToolCall('tool_calls'))
+        ->push(deepseekStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = deepseekStructuredWithWeatherTool(fn (string $city): string => throw new RuntimeException('Station offline'))
+        ->withMaxSteps(2)
+        ->asStructured();
+
+    expect(collect(Http::recorded()[1][0]->data()['messages'])->firstWhere('role', 'tool')['content'])->toContain('Station offline')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
+});
+
+it('runs the tool but returns no structured output when there is no step left for the answer', function (): void {
+    Http::fake(['*' => Http::response(deepseekStructuredToolCall('tool_calls'))])->preventStrayRequests();
+
+    $response = deepseekStructuredWithWeatherTool()->asStructured();
+
+    Http::assertSentCount(1);
+    expect($response->finishReason)->toBe(FinishReason::ToolCalls)
+        ->and($response->toolResults[0]->result)->toBe('Sunny in Detroit')
+        ->and($response->structured)->toBe([]);
 });

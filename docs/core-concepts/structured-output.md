@@ -231,7 +231,7 @@ dump($response->structured);
 ```
 
 > [!IMPORTANT]
-> When using tools with structured output, you must set `maxSteps` to at least 2. The AI needs multiple steps: one to call tools, and another to return the structured result.
+> When tools and the schema go in the same request, set `maxSteps` to at least 2: one step to call the tools, and another for the structured answer. With the default of 1, the tools run, but `$response->structured` is empty and nothing throws. The table below shows which providers this applies to.
 
 ### Provider Support
 

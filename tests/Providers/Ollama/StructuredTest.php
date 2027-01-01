@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Providers\Ollama;
 
+use Closure;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
@@ -13,6 +14,7 @@ use Prism\Prism\Schema\ArraySchema;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Structured\PendingRequest;
+use RuntimeException;
 use Tests\Fixtures\FixtureResponse;
 
 it('returns structured output', function (): void {
@@ -104,7 +106,7 @@ function ollamaStructuredToolCall(string $finishReason): array
     ]]);
 }
 
-function ollamaStructuredWithWeatherTool(): PendingRequest
+function ollamaStructuredWithWeatherTool(?Closure $using = null): PendingRequest
 {
     return Prism::structured()
         ->using(Provider::Ollama, 'qwen3')
@@ -113,7 +115,7 @@ function ollamaStructuredWithWeatherTool(): PendingRequest
             Tool::as('weather')
                 ->for('Look up the weather')
                 ->withStringParameter('city', 'The city')
-                ->using(fn (string $city): string => "Sunny in {$city}"),
+                ->using($using ?? fn (string $city): string => "Sunny in {$city}"),
         ])
         ->withPrompt('What is the weather in Detroit?');
 }
@@ -148,4 +150,17 @@ it('replaces free text after a tool call with the structured output and counts t
         ->and($response->text)->toBe('{"answer":"Sunny"}')
         ->and($response->usage->promptTokens)->toBe(30)
         ->and($response->usage->completionTokens)->toBe(15);
+});
+
+it('sends the error of a failing tool to the model and still returns the structured output', function (): void {
+    Http::fakeSequence()
+        ->push(ollamaStructuredToolCall('stop'))
+        ->push(ollamaStructuredCompletion('stop', ['content' => '{"answer":"Sunny"}']));
+
+    $response = ollamaStructuredWithWeatherTool(fn (string $city): string => throw new RuntimeException('Station offline'))
+        ->withMaxSteps(1)
+        ->asStructured();
+
+    expect(collect(Http::recorded()[1][0]->data()['messages'])->firstWhere('role', 'tool')['content'])->toContain('Station offline')
+        ->and($response->structured)->toBe(['answer' => 'Sunny']);
 });
