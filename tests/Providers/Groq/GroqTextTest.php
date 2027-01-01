@@ -479,3 +479,25 @@ it('sends one request when the answer reports tool calls but has none', function
     Http::assertSentCount(1);
     expect($response->text)->toBe('Sunny.');
 });
+
+it('reads rate limit headers in any case', function (): void {
+    FixtureResponse::fakeResponseSequence('chat/completions', 'groq/generate-text-with-a-prompt', [
+        'X-RateLimit-Limit-Requests' => 60,
+        'X-RateLimit-Remaining-Requests' => 59,
+        'X-RateLimit-Limit-Tokens' => 150000,
+        'X-RateLimit-Remaining-Tokens' => 149984,
+        'X-RateLimit-Reset-Tokens' => '30s',
+    ]);
+
+    $response = Prism::text()
+        ->using(Provider::Groq, 'fake-model')
+        ->withPrompt('Who are you?')
+        ->asText();
+
+    expect($response->meta->rateLimits)->toHaveCount(2)
+        ->and($response->meta->rateLimits[0]->name)->toBe('requests')
+        ->and($response->meta->rateLimits[0]->limit)->toBe(60)
+        ->and($response->meta->rateLimits[1]->name)->toBe('tokens')
+        ->and($response->meta->rateLimits[1]->remaining)->toBe(149984)
+        ->and($response->meta->rateLimits[1]->resetsAt)->not->toBeNull();
+});

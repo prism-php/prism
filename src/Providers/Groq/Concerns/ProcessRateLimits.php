@@ -20,7 +20,7 @@ trait ProcessRateLimits
     protected function processRateLimits(Response $response): array
     {
         $limitHeaders = array_filter(
-            $response->getHeaders(),
+            array_change_key_case($response->getHeaders()),
             fn ($headerName) => Str::startsWith($headerName, 'x-ratelimit-'),
             ARRAY_FILTER_USE_KEY
         );

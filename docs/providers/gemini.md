@@ -307,10 +307,10 @@ Gemini natively supports combining custom tools with structured output. The AI c
 
 ```php
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
-use Prism\Prism\Tool;
 
 $schema = new ObjectSchema(
     name: 'weather_analysis',

@@ -347,6 +347,51 @@ it('handles unix timestamp rate limit reset headers', function (): void {
     expect($response->meta->rateLimits[0]->resetsAt)->toEqual($requests_reset);
 });
 
+it('keeps the response when a rate limit reset header cannot be read', function (string $reset): void {
+    FixtureResponse::fakeResponseSequence(
+        'v1/messages',
+        'anthropic/generate-text-with-a-prompt',
+        [
+            'anthropic-ratelimit-requests-limit' => 1000,
+            'anthropic-ratelimit-requests-remaining' => 500,
+            'anthropic-ratelimit-requests-reset' => $reset,
+        ]
+    );
+
+    $response = Prism::text()
+        ->using('anthropic', 'claude-3-5-sonnet-20240620')
+        ->withPrompt('Who are you?')
+        ->asText();
+
+    expect($response->text)->not->toBeEmpty()
+        ->and($response->meta->rateLimits)->toHaveCount(1)
+        ->and($response->meta->rateLimits[0]->name)->toBe('requests')
+        ->and($response->meta->rateLimits[0]->limit)->toBe(1000)
+        ->and($response->meta->rateLimits[0]->remaining)->toBe(500)
+        ->and($response->meta->rateLimits[0]->resetsAt)->toBeNull();
+})->with(['a word' => 'soon', 'a duration' => '1m30s', 'empty' => '']);
+
+it('reads rate limit headers in any case', function (): void {
+    FixtureResponse::fakeResponseSequence(
+        'v1/messages',
+        'anthropic/generate-text-with-a-prompt',
+        [
+            'Anthropic-RateLimit-Requests-Limit' => 1000,
+            'Anthropic-RateLimit-Requests-Remaining' => 500,
+        ]
+    );
+
+    $response = Prism::text()
+        ->using('anthropic', 'claude-3-5-sonnet-20240620')
+        ->withPrompt('Who are you?')
+        ->asText();
+
+    expect($response->meta->rateLimits)->toHaveCount(1)
+        ->and($response->meta->rateLimits[0]->name)->toBe('requests')
+        ->and($response->meta->rateLimits[0]->limit)->toBe(1000)
+        ->and($response->meta->rateLimits[0]->remaining)->toBe(500);
+});
+
 describe('Anthropic citations', function (): void {
     it('applies the citations request level providerOptions to all documents', function (): void {
         Prism::fake();
@@ -790,6 +835,29 @@ describe('exceptions', function (): void {
             expect($e->rateLimits[1]->name)->toEqual('input-tokens');
             expect($e->rateLimits[1]->limit)->toEqual(80000);
             expect($e->rateLimits[1]->remaining)->toEqual(0);
+        }
+    });
+
+    it('throws a RateLimitException when the reset header cannot be read', function (): void {
+        Http::fake([
+            '*' => Http::response(status: 429, headers: [
+                'anthropic-ratelimit-requests-remaining' => 0,
+                'anthropic-ratelimit-requests-reset' => 'soon',
+                'retry-after' => 40,
+            ]),
+        ])->preventStrayRequests();
+
+        try {
+            Prism::text()
+                ->using('anthropic', 'claude-3-5-sonnet-20240620')
+                ->withPrompt('Hello world!')
+                ->asText();
+
+            $this->fail('The request should be rate limited.');
+        } catch (PrismRateLimitedException $e) {
+            expect($e->retryAfter)->toBe(40)
+                ->and($e->rateLimits[0]->remaining)->toBe(0)
+                ->and($e->rateLimits[0]->resetsAt)->toBeNull();
         }
     });
 

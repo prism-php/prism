@@ -256,11 +256,15 @@ Prism provides convenient fakes for testing image generation:
 
 ```php
 use Prism\Prism\Facades\Prism;
-use Prism\Prism\Testing\PrismFake;
+use Prism\Prism\Testing\ImageResponseFake;
+use Prism\Prism\ValueObjects\GeneratedImage;
 
 test('can generate images', function () {
-    $fake = PrismFake::create()->image();
-    Prism::fake($fake);
+    Prism::fake([
+        ImageResponseFake::make()->withImages([
+            new GeneratedImage(url: 'https://example.com/fake-image.png'),
+        ]),
+    ]);
 
     $response = Prism::image()
         ->using('openai', 'dall-e-3')
@@ -268,7 +272,7 @@ test('can generate images', function () {
         ->generate();
 
     expect($response->hasImages())->toBeTrue();
-    expect($response->firstImage()->url)->toContain('fake-image-url');
+    expect($response->firstImage()->url)->toBe('https://example.com/fake-image.png');
 });
 ```
 
