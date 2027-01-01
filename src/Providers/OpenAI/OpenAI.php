@@ -145,7 +145,7 @@ class OpenAI extends Provider
                 retryAfter: (int) $e->response->header('retry-after'),
                 previous: $e,
             ),
-            529 => throw PrismProviderOverloadedException::make(ProviderName::OpenAI),
+            503, 529 => throw PrismProviderOverloadedException::make(ProviderName::OpenAI),
             413 => throw PrismRequestTooLargeException::make(ProviderName::OpenAI),
             default => $this->handleResponseErrors($e),
         };
