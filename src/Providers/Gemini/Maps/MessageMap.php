@@ -81,6 +81,7 @@ class MessageMap
         foreach ($message->toolResults as $toolResult) {
             $parts[] = [
                 'functionResponse' => [
+                    ...$this->mapCallId($toolResult->toolCallId, $toolResult->toolName),
                     'name' => $toolResult->toolName,
                     'response' => [
                         'name' => $toolResult->toolName,
@@ -130,6 +131,7 @@ class MessageMap
         foreach ($message->toolCalls as $toolCall) {
             $parts[] = Arr::whereNotNull([
                 'functionCall' => [
+                    ...$this->mapCallId($toolCall->id, $toolCall->name),
                     'name' => $toolCall->name,
                     ...count($toolCall->arguments()) ? [
                         'args' => $toolCall->arguments(),
@@ -143,6 +145,17 @@ class MessageMap
             'role' => 'model',
             'parts' => $parts,
         ];
+    }
+
+    /**
+     * Gemini pairs a function response with its call by this id. A call that came
+     * without one has the function name as its id, which says nothing about the pair.
+     *
+     * @return array{id?: string}
+     */
+    protected function mapCallId(string $id, string $name): array
+    {
+        return $id === '' || $id === $name ? [] : ['id' => $id];
     }
 
     /**
