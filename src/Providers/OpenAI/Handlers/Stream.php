@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\NormalizesToolCallArguments;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
@@ -54,6 +55,7 @@ class Stream
     use CallsTools;
     use MapsFinishReason;
     use MapsUsage;
+    use NormalizesToolCallArguments;
     use ProcessRateLimits;
 
     protected OpenAIStreamState $state;
@@ -711,7 +713,7 @@ class Stream
             ->map(fn ($toolCall): ToolCall => new ToolCall(
                 id: data_get($toolCall, 'id'),
                 name: data_get($toolCall, 'name'),
-                arguments: data_get($toolCall, 'arguments'),
+                arguments: self::normalizeToolCallArguments(data_get($toolCall, 'arguments')),
                 resultId: data_get($toolCall, 'call_id'),
                 reasoningId: data_get($toolCall, 'reasoning_id'),
                 reasoningSummary: data_get($toolCall, 'reasoning_summary') ?? [],
@@ -786,7 +788,7 @@ class Stream
                 return new ToolCall(
                     id: $call['id'],
                     name: $call['name'],
-                    arguments: $call['arguments'] ?? '',
+                    arguments: self::normalizeToolCallArguments($call['arguments'] ?? ''),
                     resultId: $call['call_id'] ?? null,
                     reasoningId: $call['reasoning_id'] ?? null,
                     reasoningSummary: $call['reasoning_summary'] ?? []

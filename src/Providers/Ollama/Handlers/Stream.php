@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\NormalizesToolCallArguments;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
@@ -42,6 +43,7 @@ use Throwable;
 class Stream
 {
     use CallsTools, MapsFinishReason, MapsUsage;
+    use NormalizesToolCallArguments;
 
     protected OllamaStreamState $state;
 
@@ -467,7 +469,7 @@ class Stream
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
             id: data_get($toolCall, 'id') ?? '',
             name: data_get($toolCall, 'name') ?? '',
-            arguments: data_get($toolCall, 'arguments'),
+            arguments: self::normalizeToolCallArguments(data_get($toolCall, 'arguments')),
         ), $toolCalls);
     }
 }

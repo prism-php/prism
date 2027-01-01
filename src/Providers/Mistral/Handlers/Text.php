@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\NormalizesToolCallArguments;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Providers\Mistral\Concerns\ExtractsText;
 use Prism\Prism\Providers\Mistral\Concerns\ExtractsThinking;
@@ -35,6 +36,7 @@ class Text
     use ExtractsThinking;
     use MapsFinishReason;
     use MapsUsage;
+    use NormalizesToolCallArguments;
     use ProcessRateLimits;
     use ValidatesResponse;
 
@@ -162,7 +164,7 @@ class Text
         return array_map(fn ($toolCall): ToolCall => new ToolCall(
             id: data_get($toolCall, 'id'),
             name: data_get($toolCall, 'function.name'),
-            arguments: data_get($toolCall, 'function.arguments'),
+            arguments: self::normalizeToolCallArguments(data_get($toolCall, 'function.arguments')),
         ), $toolCalls);
     }
 }
