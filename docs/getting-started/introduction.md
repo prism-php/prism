@@ -88,6 +88,7 @@ We currently offer first-party support for these leading AI providers:
 
 - [Anthropic](/providers/anthropic.md)
 - [DeepSeek](/providers/deepseek.md)
+- [GMI Cloud](/providers/gmi.md)
 - [Groq](/providers/groq.md)
 - [Mistral](/providers/mistral.md)
 - [Ollama](/providers/ollama.md)

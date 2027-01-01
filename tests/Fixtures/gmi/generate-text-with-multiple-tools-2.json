@@ -1,0 +1,24 @@
+{
+  "id": "chatcmpl-2b3c4d5e6f7a48b9c0d1e2f3a4b5c6d7",
+  "object": "chat.completion",
+  "created": 1766491200,
+  "model": "deepseek-ai/DeepSeek-V4-Flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "The Tigers game is at 3pm in Detroit today. It will be 75° and sunny, so you won't need a coat.",
+        "tool_calls": []
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 318,
+    "total_tokens": 346,
+    "completion_tokens": 28,
+    "prompt_tokens_details": null
+  }
+}

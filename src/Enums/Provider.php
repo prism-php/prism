@@ -15,6 +15,7 @@ enum Provider: string
     case Groq = 'groq';
     case XAI = 'xai';
     case Gemini = 'gemini';
+    case GMI = 'gmi';
     case VoyageAI = 'voyageai';
     case ElevenLabs = 'elevenlabs';
     case Perplexity = 'perplexity';

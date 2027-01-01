@@ -1,0 +1,20 @@
+data: {"id":"chatcmpl-7a8b9c0d1e2f43a4b5c6d7e8f9a0b1c2","object":"chat.completion.chunk","created":1766491200,"model":"zai-org/GLM-5.2-FP8","choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning_content":""},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-7a8b9c0d1e2f43a4b5c6d7e8f9a0b1c2","object":"chat.completion.chunk","created":1766491200,"model":"zai-org/GLM-5.2-FP8","choices":[{"index":0,"delta":{"reasoning_content":"The user"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-7a8b9c0d1e2f43a4b5c6d7e8f9a0b1c2","object":"chat.completion.chunk","created":1766491200,"model":"zai-org/GLM-5.2-FP8","choices":[{"index":0,"delta":{"reasoning_content":" asks for 4 * 8."},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-7a8b9c0d1e2f43a4b5c6d7e8f9a0b1c2","object":"chat.completion.chunk","created":1766491200,"model":"zai-org/GLM-5.2-FP8","choices":[{"index":0,"delta":{"reasoning_content":" Four times eight"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-7a8b9c0d1e2f43a4b5c6d7e8f9a0b1c2","object":"chat.completion.chunk","created":1766491200,"model":"zai-org/GLM-5.2-FP8","choices":[{"index":0,"delta":{"reasoning_content":" is thirty-two,"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-7a8b9c0d1e2f43a4b5c6d7e8f9a0b1c2","object":"chat.completion.chunk","created":1766491200,"model":"zai-org/GLM-5.2-FP8","choices":[{"index":0,"delta":{"reasoning_content":" so the answer is 32."},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-7a8b9c0d1e2f43a4b5c6d7e8f9a0b1c2","object":"chat.completion.chunk","created":1766491200,"model":"zai-org/GLM-5.2-FP8","choices":[{"index":0,"delta":{"content":"4 * 8"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-7a8b9c0d1e2f43a4b5c6d7e8f9a0b1c2","object":"chat.completion.chunk","created":1766491200,"model":"zai-org/GLM-5.2-FP8","choices":[{"index":0,"delta":{"content":" = 32."},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-7a8b9c0d1e2f43a4b5c6d7e8f9a0b1c2","object":"chat.completion.chunk","created":1766491200,"model":"zai-org/GLM-5.2-FP8","choices":[{"index":0,"delta":{"content":""},"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"total_tokens":168,"completion_tokens":48,"prompt_tokens_details":{"cached_tokens":96},"completion_tokens_details":{"reasoning_tokens":31}}}
+
+data: [DONE]
+

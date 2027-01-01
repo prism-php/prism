@@ -1,0 +1,24 @@
+{
+  "id": "chatcmpl-6f1c2a9e4b7d4e0f9a3b5c8d7e6f5a4b",
+  "object": "chat.completion",
+  "created": 1766491200,
+  "model": "deepseek-ai/DeepSeek-V4-Flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Hello! I'm DeepSeek V4 Flash, served on GMI Cloud. How can I help you today?",
+        "tool_calls": []
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 9,
+    "total_tokens": 31,
+    "completion_tokens": 22,
+    "prompt_tokens_details": null
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "id": "chatcmpl-1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6",
+  "object": "chat.completion",
+  "created": 1766491200,
+  "model": "deepseek-ai/DeepSeek-V4-Flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "I need the game time and the weather in Detroit.",
+        "tool_calls": [
+          {
+            "id": "chatcmpl-tool-8c1d2e3f4a5b6c7d",
+            "type": "function",
+            "function": {
+              "name": "search",
+              "arguments": "{\"query\": \"Detroit Tigers game time today\"}"
+            }
+          },
+          {
+            "id": "chatcmpl-tool-9d2e3f4a5b6c7d8e",
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "arguments": "{\"city\": \"Detroit\"}"
+            }
+          }
+        ]
+      },
+      "logprobs": null,
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 231,
+    "total_tokens": 280,
+    "completion_tokens": 49,
+    "prompt_tokens_details": null
+  }
+}

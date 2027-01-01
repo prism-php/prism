@@ -11,6 +11,7 @@ use Prism\Prism\PrismManager;
 use Prism\Prism\Providers\Anthropic\Anthropic;
 use Prism\Prism\Providers\DeepSeek\DeepSeek;
 use Prism\Prism\Providers\Gemini\Gemini;
+use Prism\Prism\Providers\GMI\GMI;
 use Prism\Prism\Providers\Mistral\Mistral;
 use Prism\Prism\Providers\Ollama\Ollama;
 use Prism\Prism\Providers\OpenAI\OpenAI;
@@ -65,6 +66,13 @@ it('can resolve DeepSeek', function (): void {
 
     expect($manager->resolve(Provider::DeepSeek))->toBeInstanceOf(DeepSeek::class);
     expect($manager->resolve('deepseek'))->toBeInstanceOf(DeepSeek::class);
+});
+
+it('can resolve GMI', function (): void {
+    $manager = new PrismManager($this->app);
+
+    expect($manager->resolve(Provider::GMI))->toBeInstanceOf(GMI::class);
+    expect($manager->resolve('gmi'))->toBeInstanceOf(GMI::class);
 });
 
 it('can resolve OpenRouter', function (): void {

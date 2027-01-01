@@ -18,6 +18,7 @@ uses()->group('providers')->in('Providers');
 uses()->group('anthropic')->in('Providers/Anthropic');
 uses()->group('deepseek')->in('Providers/DeepSeek');
 uses()->group('gemini')->in('Providers/Gemini');
+uses()->group('gmi')->in('Providers/GMI');
 uses()->group('groq')->in('Providers/Groq');
 uses()->group('mistral')->in('Providers/Mistral');
 uses()->group('ollama')->in('Providers/Ollama');
